@@ -211,13 +211,13 @@ export const de: Record<MessageKey, string> = {
   creditsGsm: "Vorhersagedaten: Japan Meteorological Agency GSM 1,25°, über GISC Tokyo (WMO)",
   creditsCmaGeps: "Ensemblevorhersage: CMA GRAPES GEPS 0,25°, Median und Mittel, über WMO WIS2",
   creditsCnmaps:
-    "Warngebietsgrenzen in China: Amap-Umrisse über cnmaps-data (MIT), von xue von GCJ-02 nach WGS84 umgerechnet",
+    "Warngebietsgrenzen in China: Amap-Umrisse über cnmaps-data (MIT) von GCJ-02 nach WGS84 umgerechnet",
   creditsSwic:
     "Wetterwarnungen in China: CAP-Warnungen der CMA-Wetterämter über das WMO Severe Weather Information Centre, ohne die meisten Provinzwetterämter und einige Provinzen",
   creditsHkoWarnings: "Wetterwarnungen in Hongkong: Hong Kong Observatory über DATA.GOV.HK",
   creditsCwaWarnings: "Wetterwarnungen in Taiwan: CAP-Warnungen der Central Weather Administration, OGDL-Taiwan 1.0",
   creditsMoiTowns:
-    "Grenzen der Warngebiete in Taiwan: Gemeindegrenzen des Innenministeriums (NLSC), OGDL-Taiwan 1.0, Kreise zusammengeführt und gekachelt von xue",
+    "Grenzen der Warngebiete in Taiwan: Gemeindegrenzen des Innenministeriums (NLSC), OGDL-Taiwan 1.0, Kreise zusammengeführt und gekachelt",
   creditsSilam: "Luftqualitätsvorhersage: FMI SILAM v6.1 global 0,2°, CC BY 4.0",
   creditsCfs: "Saisonvorhersage: CFSv2, 9 Monate, 6-stündlich",
   creditsEcmwf: "Enthält veränderte ECMWF-Daten, CC BY 4.0",
@@ -244,7 +244,7 @@ export const de: Record<MessageKey, string> = {
   creditsTimezones:
     "Zeitzonen gepinnter Punkte und Fallbeispiele: © OpenStreetMap-Mitwirkende über timezone-boundary-builder, tzf-dist, tzf-rs und tzf-wasm (ODbL)",
   creditsDocs: "Spezifikationen, Entwicklerdokumentation und Rust-API (Englisch)",
-  creditsCode: "Quellcode: ringsaturn/xue",
+  creditsCode: "",
   creditsLicences: "Lizenzen der mitgelieferten Software und Daten",
   caseTag: "Fall",
   caseSummaryAria: "Fallbeschreibung",
@@ -634,9 +634,9 @@ export const de: Record<MessageKey, string> = {
   showcaseHours: "{count} h",
   showcaseCaseAria: "Fall {title} öffnen",
   showcaseListAria: "Liste der Wetterfälle",
-  showcaseBuiltOn: "Auf Xue aufgebaut",
+  showcaseBuiltOn: "Related projects",
   showcaseHongSummary:
-    "Hong: GraphRiverCast, tägliche globale Abflüsse, Wassertiefen und Speicher der Flüsse 2000–2019, mit Xues Datenformat und Viewer. Ein unabhängiges Projekt.",
+    "Hong: GraphRiverCast, tägliche globale Abflüsse, Wassertiefen und Speicher der Flüsse 2000–2019, mit this platform Datenformat und Viewer. Ein unabhängiges Projekt.",
 
   tcTileTip: "Tropische Wirbelstürme",
   varTc: "ZUGBAHN",
@@ -931,12 +931,12 @@ export const de: Record<MessageKey, string> = {
   compareCells:
     "Jeder Wert ist die dem Punkt nächste Gitterzelle des jeweiligen Modells, nie eine Interpolation; Zeiten in Ihrer Zeitzone.",
   metricsMetaDescription:
-    "Wann jeder Xue-Vorhersagelauf live ging, gemessen aus den Veröffentlichungs-Workflows: Latenz nach dem Zyklustermin, fehlende Zyklen und was zum ERCOT-Day-Ahead-Schluss live war.",
+    "Wann jeder this platform-Vorhersagelauf live ging, gemessen aus den Veröffentlichungs-Workflows: Latenz nach dem Zyklustermin, fehlende Zyklen und was zum ERCOT-Day-Ahead-Schluss live war.",
   metricsHeading: "Laufankunft",
   metricsEyebrow: "gemessen",
   metricsIntro:
     "Wann jeder Vorhersagelauf auf dieser Seite live ging, aus den eigenen Aufzeichnungen der Veröffentlichungs-Workflows: der Moment, in dem der Live-Zeiger geschrieben wurde, und wie lange nach dem Zyklustermin des Modells das war.",
-  metricsNotSla: "Dies sind Messungen, kein Service-Level: Xue sagt keine Verfügbarkeit zu.",
+  metricsNotSla: "Dies sind Messungen, kein Service-Level: this platform sagt keine Verfügbarkeit zu.",
   metricsGenerated: "Erstellt {time}, letzte {days} Tage",
   metricsLoading: "Metriken werden gelesen…",
   metricsEmpty:
@@ -997,4 +997,21 @@ export const de: Record<MessageKey, string> = {
   creditsEfas: "Abfluss: Copernicus EMS EFAS v5, Europa 1′; nur Fallstudien",
   creditsEra5: "Reanalyse: Copernicus C3S ERA5 (ECMWF), global 0,25°, stündlich, CC-BY-4.0; nur Fallstudien",
   creditsCams: "Aerosolanalyse: Copernicus CAMS (ECMWF), global 0,4°, dreistündlich, CC-BY-4.0; nur Fallstudien",
+  varOceanSst: "SEA",
+  varCurrent: "FLOW",
+  varZos: "HEIGHT",
+  varSss: "PSU",
+  varMld: "DEPTH",
+  glyphCurrent: "C",
+  glyphZos: "Z",
+  glyphSss: "S",
+  glyphMld: "M",
+  varLabelSst: "Sea surface temperature (thetao)",
+  varLabelCurrent: "Surface ocean current (uo / vo)",
+  varLabelZos: "Sea surface height above geoid (zos)",
+  varLabelSss: "Sea surface salinity (so)",
+  varLabelMld: "Ocean mixed layer depth (mlotst)",
+  sourceBarLabel: "Datenquelle",
+  glyphSource: "D",
+  sourceBarCollapse: "Datenquellen einklappen",
 };

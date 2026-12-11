@@ -214,13 +214,13 @@ export const tr: Record<MessageKey, string> = {
   creditsGsm: "Tahmin verisi: Japonya Meteoroloji Ajansı GSM 1,25°, GISC Tokyo (WMO) üzerinden",
   creditsCmaGeps: "Topluluk tahmini: CMA GRAPES GEPS 0,25°, medyan ve ortalama, WMO WIS2 üzerinden",
   creditsCnmaps:
-    "Çin'de uyarı bölgesi sınırları: cnmaps-data (MIT) üzerinden Amap sınırları, xue tarafından GCJ-02'den WGS84'e dönüştürüldü",
+    "Çin'de uyarı bölgesi sınırları: cnmaps-data (MIT) üzerinden Amap sınırları GCJ-02'den WGS84'e dönüştürüldü",
   creditsSwic:
     "Çin'de hava durumu uyarıları: CMA gözlemevlerinin CAP uyarıları, WMO Severe Weather Information Centre üzerinden; çoğu il gözlemevi ve bazı iller dahil değil",
   creditsHkoWarnings: "Hong Kong'da hava durumu uyarıları: Hong Kong Observatory, DATA.GOV.HK üzerinden",
   creditsCwaWarnings: "Tayvan'da hava durumu uyarıları: Central Weather Administration CAP uyarıları, OGDL-Taiwan 1.0",
   creditsMoiTowns:
-    "Tayvan'da uyarı bölgesi sınırları: İçişleri Bakanlığı ilçe sınırları (NLSC), OGDL-Taiwan 1.0, ilçeler xue tarafından birleştirildi ve karolandı",
+    "Tayvan'da uyarı bölgesi sınırları: İçişleri Bakanlığı ilçe sınırları (NLSC), OGDL-Taiwan 1.0, ilçeler birleştirildi ve karolandı",
   creditsSilam: "Hava kalitesi tahmini: FMI SILAM v6.1 küresel 0,2°, CC BY 4.0",
   creditsCfs: "Mevsimlik tahmin: CFSv2, 9 ay, 6 saatte bir",
   creditsEcmwf: "Değiştirilmiş ECMWF verisi içerir, CC BY 4.0",
@@ -248,7 +248,7 @@ export const tr: Record<MessageKey, string> = {
   creditsTimezones:
     "Sabitlenen noktaların ve vakaların saat dilimleri: © OpenStreetMap katkıcıları; timezone-boundary-builder, tzf-dist, tzf-rs ve tzf-wasm üzerinden (ODbL)",
   creditsDocs: "Belirtimler, geliştirici notları ve Rust API (İngilizce)",
-  creditsCode: "Kaynak kodu: ringsaturn/xue",
+  creditsCode: "",
   creditsLicences: "Dahil edilen yazılım ve verilerin lisansları",
   caseTag: "Vaka",
   caseSummaryAria: "Vaka özeti",
@@ -637,9 +637,9 @@ export const tr: Record<MessageKey, string> = {
   showcaseHours: "{count} sa",
   showcaseCaseAria: "{title} vakasını aç",
   showcaseListAria: "Örnek vaka listesi",
-  showcaseBuiltOn: "Xue üzerine kurulu",
+  showcaseBuiltOn: "Related projects",
   showcaseHongSummary:
-    "Hong: GraphRiverCast ile 2000–2019 küresel günlük nehir debisi, derinliği ve depolaması; Xue'nun veri biçimi ve görüntüleyicisiyle. Bağımsız bir proje.",
+    "Hong: GraphRiverCast ile 2000–2019 küresel günlük nehir debisi, derinliği ve depolaması; this platform'nun veri biçimi ve görüntüleyicisiyle. Bağımsız bir proje.",
 
   tcTileTip: "Tropikal siklonlar",
   varTc: "ROTA",
@@ -932,12 +932,12 @@ export const tr: Record<MessageKey, string> = {
   compareCells:
     "Her değer, o modelin kendi gridinde noktaya en yakın hücredir; enterpolasyon yapılmaz. Saatler sizin saat diliminizde okunur.",
   metricsMetaDescription:
-    "Her Xue tahmin koşusunun ne zaman yayına girdiği, yayın iş akışlarından ölçülmüş olarak: döngü saatinden sonraki gecikme, eksik döngüler ve ERCOT gün öncesi piyasa kapanışında yayında olan koşu.",
+    "Her this platform tahmin koşusunun ne zaman yayına girdiği, yayın iş akışlarından ölçülmüş olarak: döngü saatinden sonraki gecikme, eksik döngüler ve ERCOT gün öncesi piyasa kapanışında yayında olan koşu.",
   metricsHeading: "Koşu varışı",
   metricsEyebrow: "ölçülen",
   metricsIntro:
     "Her tahmin koşusunun bu sitede ne zaman yayına girdiği, yayın iş akışlarının kendi kayıtlarından: canlı işaretçinin yazıldığı an ve bunun modelin döngü saatinden ne kadar sonra olduğu.",
-  metricsNotSla: "Bunlar ölçümdür, hizmet düzeyi değildir: Xue erişilebilirlik taahhüdü vermez.",
+  metricsNotSla: "Bunlar ölçümdür, hizmet düzeyi değildir: this platform erişilebilirlik taahhüdü vermez.",
   metricsGenerated: "{time} oluşturuldu, son {days} gün",
   metricsLoading: "Ölçümler okunuyor…",
   metricsEmpty:
@@ -997,4 +997,21 @@ export const tr: Record<MessageKey, string> = {
   creditsEfas: "Nehir debisi: Copernicus EMS EFAS v5, Avrupa 1′; yalnızca vakalar",
   creditsEra5: "Yeniden analiz: Copernicus C3S ERA5 (ECMWF), küresel 0,25°, saatlik, CC-BY-4.0; yalnızca vakalar",
   creditsCams: "Aerosol analizi: Copernicus CAMS (ECMWF), küresel 0,4°, 3 saatte bir, CC-BY-4.0; yalnızca vakalar",
+  varOceanSst: "SEA",
+  varCurrent: "FLOW",
+  varZos: "HEIGHT",
+  varSss: "PSU",
+  varMld: "DEPTH",
+  glyphCurrent: "C",
+  glyphZos: "Z",
+  glyphSss: "S",
+  glyphMld: "M",
+  varLabelSst: "Sea surface temperature (thetao)",
+  varLabelCurrent: "Surface ocean current (uo / vo)",
+  varLabelZos: "Sea surface height above geoid (zos)",
+  varLabelSss: "Sea surface salinity (so)",
+  varLabelMld: "Ocean mixed layer depth (mlotst)",
+  sourceBarLabel: "Veri kaynağı",
+  glyphSource: "D",
+  sourceBarCollapse: "Veri kaynaklarını daralt",
 };

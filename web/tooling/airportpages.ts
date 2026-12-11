@@ -200,7 +200,7 @@ interface Words {
 
 export const WORDS: Record<PageLang, Words> = {
   en: {
-    home: "Xue",
+    home: "Weather",
     index: "Airport weather",
     indexIntro: (airports, countries) =>
       `Live METAR and TAF for ${airports} airports in ${countries} countries and regions: the latest report decoded, the last 24 hours of observations, today's high and low and the current forecast.`,
@@ -259,7 +259,7 @@ export const WORDS: Record<PageLang, Words> = {
     },
   },
   zh: {
-    home: "Xue",
+    home: "Weather",
     index: "机场天气",
     indexIntro: (airports, countries) =>
       `${countries} 个国家和地区的 ${airports} 个机场的实时 METAR 与 TAF：最新报文解读、过去 24 小时观测、今日最高最低气温和当前预报。`,
@@ -318,7 +318,7 @@ export const WORDS: Record<PageLang, Words> = {
     },
   },
   "zh-Hant": {
-    home: "Xue",
+    home: "Weather",
     index: "機場天氣",
     indexIntro: (airports, countries) =>
       `${countries} 個國家和地區的 ${airports} 個機場的即時 METAR 與 TAF：最新報文解讀、過去 24 小時觀測、今日最高最低氣溫和當前預報。`,
@@ -377,7 +377,7 @@ export const WORDS: Record<PageLang, Words> = {
     },
   },
   ja: {
-    home: "Xue",
+    home: "Weather",
     index: "空港の天気",
     indexIntro: (airports, countries) =>
       `${countries} の国と地域、${airports} 空港の METAR と TAF をリアルタイムで：最新の通報の解読、過去 24 時間の観測、今日の最高・最低気温、現在の予報。`,
@@ -436,7 +436,7 @@ export const WORDS: Record<PageLang, Words> = {
     },
   },
   ko: {
-    home: "Xue",
+    home: "Weather",
     index: "공항 날씨",
     indexIntro: (airports, countries) =>
       `${countries}개 국가·지역 ${airports}개 공항의 실시간 METAR와 TAF: 최신 보고 해독, 지난 24시간 관측, 오늘의 최고·최저 기온과 현재 예보.`,

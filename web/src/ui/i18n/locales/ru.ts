@@ -213,7 +213,7 @@ export const ru: Record<MessageKey, string> = {
   creditsGsm: "Прогнозные данные: Японское метеорологическое агентство GSM 1,25°, через GISC Токио (ВМО)",
   creditsCmaGeps: "Ансамблевый прогноз: CMA GRAPES GEPS 0,25°, медиана и среднее, через WMO WIS2",
   creditsCnmaps:
-    "Границы зон предупреждений в Китае: контуры Amap через cnmaps-data (MIT), пересчитаны xue из GCJ-02 в WGS84",
+    "Границы зон предупреждений в Китае: контуры Amap через cnmaps-data (MIT), пересчитаны из GCJ-02 в WGS84",
   creditsSwic:
     "Метеопредупреждения в Китае: CAP-предупреждения метеообсерваторий CMA через Severe Weather Information Centre ВМО, без большинства провинциальных обсерваторий и некоторых провинций",
   creditsHkoWarnings: "Метеопредупреждения в Гонконге: Hong Kong Observatory через DATA.GOV.HK",
@@ -248,7 +248,7 @@ export const ru: Record<MessageKey, string> = {
   creditsTimezones:
     "Часовые пояса закреплённых точек и кейсов: © участники OpenStreetMap через timezone-boundary-builder, tzf-dist, tzf-rs и tzf-wasm (ODbL)",
   creditsDocs: "Спецификации, заметки для разработчиков и Rust API (на английском)",
-  creditsCode: "Исходный код: ringsaturn/xue",
+  creditsCode: "",
   creditsLicences: "Лицензии встроенного ПО и данных",
   caseTag: "Случай",
   caseSummaryAria: "Описание случая",
@@ -637,9 +637,9 @@ export const ru: Record<MessageKey, string> = {
   showcaseHours: "{count} ч",
   showcaseCaseAria: "Открыть случай {title}",
   showcaseListAria: "Список архивных случаев",
-  showcaseBuiltOn: "Проекты на Xue",
+  showcaseBuiltOn: "Related projects",
   showcaseHongSummary:
-    "Hong: суточные расход, глубина и запас воды рек мира за 2000–2019 годы по GraphRiverCast, в формате и просмотрщике Xue. Независимый проект.",
+    "Hong: суточные расход, глубина и запас воды рек мира за 2000–2019 годы по GraphRiverCast, в формате и просмотрщике this platform. Независимый проект.",
 
   tcTileTip: "Тропические циклоны",
   varTc: "ТРЕК",
@@ -930,12 +930,12 @@ export const ru: Record<MessageKey, string> = {
   compareCells:
     "Каждое значение — ближайшая к точке ячейка собственной сетки модели, без интерполяции; время в вашем часовом поясе.",
   metricsMetaDescription:
-    "Когда каждый прогностический прогон Xue выходил в эфир, по измерениям из рабочих процессов публикации: задержка после срока, пропущенные сроки и что было опубликовано к закрытию рынка на сутки вперёд ERCOT.",
+    "Когда каждый прогностический прогон this platform выходил в эфир, по измерениям из рабочих процессов публикации: задержка после срока, пропущенные сроки и что было опубликовано к закрытию рынка на сутки вперёд ERCOT.",
   metricsHeading: "Прибытие прогонов",
   metricsEyebrow: "измерено",
   metricsIntro:
     "Когда каждый прогностический прогон появился на этом сайте, по собственным записям рабочих процессов публикации: момент записи живого указателя и сколько времени прошло от срока модели.",
-  metricsNotSla: "Это измерения, а не уровень обслуживания: Xue не берёт обязательств по доступности.",
+  metricsNotSla: "Это измерения, а не уровень обслуживания: this platform не берёт обязательств по доступности.",
   metricsGenerated: "Создано {time}, последние {days} дн.",
   metricsLoading: "Чтение метрик…",
   metricsEmpty:
@@ -996,4 +996,21 @@ export const ru: Record<MessageKey, string> = {
   creditsEfas: "Расход рек: Copernicus EMS EFAS v5, Европа 1′; только кейсы",
   creditsEra5: "Реанализ: Copernicus C3S ERA5 (ECMWF), глобально 0,25°, ежечасно, CC-BY-4.0; только кейсы",
   creditsCams: "Анализ аэрозолей: Copernicus CAMS (ECMWF), глобально 0,4°, каждые 3 часа, CC-BY-4.0; только кейсы",
+  varOceanSst: "SEA",
+  varCurrent: "FLOW",
+  varZos: "HEIGHT",
+  varSss: "PSU",
+  varMld: "DEPTH",
+  glyphCurrent: "C",
+  glyphZos: "Z",
+  glyphSss: "S",
+  glyphMld: "M",
+  varLabelSst: "Sea surface temperature (thetao)",
+  varLabelCurrent: "Surface ocean current (uo / vo)",
+  varLabelZos: "Sea surface height above geoid (zos)",
+  varLabelSss: "Sea surface salinity (so)",
+  varLabelMld: "Ocean mixed layer depth (mlotst)",
+  sourceBarLabel: "Источник данных",
+  glyphSource: "D",
+  sourceBarCollapse: "Свернуть источники данных",
 };

@@ -99,7 +99,7 @@ export function exportFileName(code: string, validTime: number, extension: strin
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
   const stamp = new Date(validTime).toISOString().slice(0, 16).replace(/[-:]/g, "").toLowerCase();
-  return `xue-${slug || "map"}-${stamp}z.${extension}`;
+  return `weather-${slug || "map"}-${stamp}z.${extension}`;
 }
 
 export function gifFileName(code: string, validTime: number): string {

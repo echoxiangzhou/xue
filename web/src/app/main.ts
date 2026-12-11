@@ -15,6 +15,7 @@ import {
 // module, so a plain `?url` copy would fail on its first import).
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import type { LambertDomain } from "../data/domain";
+import { mountAgentDrawer } from "../features/agent/agentdrawer";
 import { clipDomain, geoGrid, gridMapFor, type RegularGrid } from "../data/gridmap";
 import { identityForBundleId, registeredBundleId } from "../data/identity";
 import { bundleLevel, FAMILIES, familyMembers, familyVariants, type IsobaricFamily } from "../data/levels";
@@ -172,6 +173,7 @@ import {
   windVectorField,
 } from "./sessions";
 import { mountSettingsSheet } from "./settingssheet";
+import { createSourceBar } from "./sourcebar";
 import { createStats } from "./stats";
 import { createTimelineView } from "./timelineview";
 import {
@@ -802,6 +804,16 @@ for (const heading of document.querySelectorAll<HTMLElement>(".model-switch .fie
   if (!next || next.matches(".field-group-heading")) heading.remove();
 }
 const modelRows = [...document.querySelectorAll<HTMLAnchorElement>("a[data-model]")];
+const sourceBar = createSourceBar({
+  bar: document.querySelector<HTMLElement>("#source-bar"),
+  track: document.querySelector<HTMLElement>("#source-bar-track"),
+  toggle: document.querySelector<HTMLButtonElement>("#source-toggle"),
+  collapse: document.querySelector<HTMLButtonElement>("#source-bar-close"),
+  rail: document.querySelector<HTMLElement>(".variable-rail"),
+  modelRows,
+  page,
+  switchModel: (modelId) => switchModel(modelId),
+});
 
 /** The status line, the busy flags, the error card and the locks
  * (`loadstatus.ts`). Built before the controllers that are handed
@@ -1708,7 +1720,7 @@ const particles = createParticles({
   trySelectFrame,
   modelDomain,
 });
-const { particleInk, refreshParticleInk, flowInk, setParticlesEnabled, ensureWindLayer, ensureWindGrid } = particles;
+const { vectorInk, refreshParticleInk, flowInk, setParticlesEnabled, ensureWindLayer, ensureWindGrid } = particles;
 
 /** The data card's format readout, the tier's fraction beside it below
  * full resolution. The container's name is a literal the card has always
@@ -2924,6 +2936,7 @@ function applyVariable(session: VariableSession): void {
   page.activeSession = session;
   page.activeVariable = session.variable;
   page.selectedVariableId = session.id;
+  sourceBar.sync();
   // The composition follows the session that actually landed: a slot the
   // run could not fill has already emptied by now.
   setComposition(compositionForPrimary(session.id, view.lines));
@@ -2938,7 +2951,7 @@ function applyVariable(session: VariableSession): void {
     ensureWindLayer();
     ensureWindGrid(session);
     // Back from the setup's flow, if it was on: the wind's own ink.
-    windState.layer?.setInk(particleInk());
+    windState.layer?.setInk(vectorInk(session));
   }
   windState.layer?.setVisible(wind && view.particles);
   volumeState.layer?.setVisible(session.volume !== null);
@@ -3611,15 +3624,21 @@ for (const row of modelRows) {
     const modelId = row.dataset.model;
     modelSheetControl.close();
     if (!modelId || !FORECAST_MODEL_IDS.includes(modelId as ForecastModelId)) return;
-    if (page.activeCase || modelId === page.selectedModelId || page.switching) return;
-    // A model is a separate dataset (own pointer, own run, own time axis), so
-    // switching tears the whole session state down and re-tunes, keeping the
-    // currently selected variable.
-    page.selectedModelId = modelId as ForecastModelId;
-    updateModelPresentation();
-    syncUrl();
-    void initialize({ frame: true });
+    switchModel(modelId as ForecastModelId);
   });
+}
+
+function switchModel(modelId: ForecastModelId): void {
+  if (loadStatusControl.variableButtonsDisabled) return;
+  if (page.activeCase || modelId === page.selectedModelId || page.switching) return;
+  // A model is a separate dataset (own pointer, own run, own time axis), so
+  // switching tears the whole session state down and re-tunes, keeping the
+  // currently selected variable.
+  page.selectedModelId = modelId;
+  updateModelPresentation();
+  sourceBar.sync();
+  syncUrl();
+  void initialize({ frame: true });
 }
 retryButton.addEventListener("click", () => void initialize());
 
@@ -3967,7 +3986,7 @@ updateTransport();
 syncRail();
 buildPlaceholderTicks();
 resetPreloadCard(FRAME_COUNT);
-map.once("load", () => {
+map.once("style.load", () => {
   page.mapStyleReady = true;
   embedHub = installEmbedApi({
     map,
@@ -3992,4 +4011,53 @@ map.once("load", () => {
   void initialize({ frame: urlCamera === null });
   void loadTc();
   void loadStations();
+});
+
+mountAgentDrawer(document.getElementById("agent-toggle") as HTMLButtonElement | null, {
+  getContext() {
+    const center = map.getCenter();
+    const bounds = map.getBounds();
+    return {
+      model: page.selectedModelId,
+      variable: page.selectedVariableId,
+      frameIndex: page.activeFrameIndex ?? Number(slider.value),
+      runTime: page.metadata?.runTime,
+      center: [Number(center.lng.toFixed(4)), Number(center.lat.toFixed(4))],
+      zoom: Number(map.getZoom().toFixed(2)),
+      bounds: [
+        Number(bounds.getWest().toFixed(3)),
+        Number(bounds.getSouth().toFixed(3)),
+        Number(bounds.getEast().toFixed(3)),
+        Number(bounds.getNorth().toFixed(3)),
+      ],
+    };
+  },
+  applyAction(action) {
+    if (action.model && FORECAST_MODEL_IDS.includes(action.model as ForecastModelId)) {
+      if (action.model !== page.selectedModelId) {
+        switchModel(action.model as ForecastModelId);
+      }
+    }
+    if (action.variable) {
+      const targetVar = action.variable as ForecastBundleId;
+      // If switching models concurrently, wait briefly for manifest before activating variable
+      const delay = action.model && action.model !== page.selectedModelId ? 700 : 0;
+      window.setTimeout(() => void activateVariable(targetVar), delay);
+    }
+    if (typeof action.frame_index === "number" && Number.isFinite(action.frame_index)) {
+      stopPlayback();
+      slider.value = String(Math.max(0, Math.round(action.frame_index)));
+      slider.dispatchEvent(new Event("input"));
+    }
+    if (typeof action.lat === "number" && typeof action.lon === "number") {
+      map.flyTo({
+        center: [action.lon, action.lat],
+        zoom: typeof action.zoom === "number" ? action.zoom : Math.max(map.getZoom(), 4.5),
+        duration: 900,
+      });
+      if (action.drop_probe) {
+        window.setTimeout(() => setProbe(action.lon!, action.lat!), 950);
+      }
+    }
+  },
 });

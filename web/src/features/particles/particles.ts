@@ -68,6 +68,22 @@ const WIND_PARTICLE_DEFAULTS: WindParticleOptions = {
   opacity: 0.85,
 };
 
+export interface ParticleStyle {
+  fadeOpacity: number;
+  count: number;
+  crest: boolean;
+}
+
+export const WIND_PARTICLE_STYLE: ParticleStyle = {
+  fadeOpacity: WIND_PARTICLE_DEFAULTS.fadeOpacity,
+  count: WIND_PARTICLE_DEFAULTS.count,
+  crest: false,
+};
+
+const CREST_LENGTH_PX = 10;
+const CREST_THICKNESS_PX = 1.6;
+const CREST_PULSE_HZ = 0.35;
+
 const EARTH_RADIUS_M = 6378137;
 /** The plane's edge: Mercator y = 0 and 1. */
 const MERCATOR_LATITUDE_LIMIT = 85.05112878;
@@ -298,7 +314,7 @@ void main() {
   // Randomly respawn: a base rate plus a speed-scaled bump, and always once
   // the particle has left the grid (or, on the plane, the Mercator square).
   vec2 seed = (pos + v_tex_pos) * u_rand_seed;
-  bool kept = inGrid(pos) && (u_globe > 0.5 || abs(latitudeOf(pos)) < ${MERCATOR_LATITUDE_LIMIT});
+  bool kept = inGrid(pos) && speed_t >= 1e-4 && (u_globe > 0.5 || abs(latitudeOf(pos)) < ${MERCATOR_LATITUDE_LIMIT});
   float drop = max(
     step(1.0 - u_drop_rate - speed_t * u_drop_rate_bump, rand(seed)),
     kept && (u_screen_spawn < 0.5 || (onScreen(pos) && u_reseed < 0.5)) ? 0.0 : 1.0
@@ -357,7 +373,15 @@ uniform float u_max_speed;
 // centre it is, so a pitched view draws the foreground wider and brighter
 // and the far ground thinner and dimmer. Flat, every w is the centre's.
 uniform float u_depth_ref;
+uniform float u_crest;
+uniform vec2 u_viewport;
+uniform float u_time;
+uniform float u_crest_length;
+uniform float u_crest_thickness;
 out float v_speed_t;
+out vec2 v_dir;
+out float v_pulse;
+out float v_width;
 // The perspective weight: 1 at the centre's depth, more for nearer ground.
 out float v_near;
 ${WIND_SAMPLING.replace(PI_DECLARATION, "")}
@@ -374,6 +398,14 @@ float pointScale(float speed_t, float near) {
   return mix(0.8, 1.25, speed_t) * clamp(sqrt(near), 0.6, 1.6);
 }
 
+vec2 crestAhead(vec2 pos) {
+  vec2 flow = windAt(pos);
+  float size = length(flow);
+  vec2 heading = size > 0.0 ? flow / size : vec2(1.0, 0.0);
+  float cosLat = max(cos(radians(latitudeOf(pos))), 0.01);
+  return pos + vec2(heading.x / cosLat / 360.0, -heading.y / 180.0) * 0.1;
+}
+
 void main() {
   vec2 lookup = vec2(
     fract(a_index / u_particles_res) + 0.5 / u_particles_res,
@@ -384,6 +416,11 @@ void main() {
   // calm, which the fragment stage leaves undrawn.
   v_speed_t = inGrid(pos) ? clamp(length(windAt(pos)) / u_max_speed, 0.0, 1.0) : 0.0;
   v_near = 1.0;
+  v_dir = vec2(1.0, 0.0);
+  v_pulse = 1.0;
+  v_width = 1.0;
+  bool crest = u_crest > 0.5 && v_speed_t > 0.0;
+  vec4 clipAhead = vec4(0.0);
 #ifdef XUE_TERRAIN
   vec2 world = mercatorOf(pos);
   vec2 local = vec2(fract(world.x - u_tile.x), world.y - u_tile.y) / u_tile.z;
@@ -394,14 +431,32 @@ void main() {
     return;
   }
   vec2 tilePosition = local * 8192.0;
-  gl_Position = projectTileFor3D(tilePosition, surfaceMeshElevation(tilePosition));
+  float elevation = surfaceMeshElevation(tilePosition);
+  gl_Position = projectTileFor3D(tilePosition, elevation);
   if (surfaceOccluded(gl_Position)) v_speed_t = 0.0;
+  if (crest) {
+    vec2 worldAhead = mercatorOf(crestAhead(pos));
+    vec2 localAhead = vec2(worldAhead.x - u_tile.x - floor(world.x - u_tile.x), worldAhead.y - u_tile.y) / u_tile.z;
+    clipAhead = projectTileFor3D(localAhead * 8192.0, elevation);
+  }
 #else
   vec2 world = mercatorOf(pos);
   gl_Position = projectTile(vec2(world.x + u_tile.x, world.y));
+  if (crest) {
+    vec2 worldAhead = mercatorOf(crestAhead(pos));
+    clipAhead = projectTile(vec2(worldAhead.x + u_tile.x, worldAhead.y));
+  }
 #endif
   if (u_depth_ref > 0.0 && gl_Position.w > 0.0) v_near = clamp(u_depth_ref / gl_Position.w, 0.25, 4.0);
   gl_PointSize = u_point_size * pointScale(v_speed_t, v_near);
+  if (crest && gl_Position.w > 0.0 && clipAhead.w > 0.0) {
+    vec2 screen = (clipAhead.xy / clipAhead.w - gl_Position.xy / gl_Position.w) * u_viewport;
+    if (length(screen) > 0.0) v_dir = normalize(vec2(screen.x, -screen.y));
+    float phase = fract(u_time * ${CREST_PULSE_HZ.toFixed(2)} + fract(sin(a_index * 12.9898) * 43758.5453));
+    v_pulse = sin(PI * phase);
+    gl_PointSize = u_crest_length * mix(0.7, 1.3, v_speed_t) * clamp(sqrt(v_near), 0.6, 1.6);
+    v_width = u_crest_thickness / gl_PointSize;
+  }
 }`;
 }
 
@@ -409,7 +464,11 @@ const DRAW_FRAGMENT_SHADER = `#version 300 es
 precision mediump float;
 in float v_speed_t;
 in float v_near;
+in vec2 v_dir;
+in float v_pulse;
+in float v_width;
 uniform sampler2D u_palette;
+uniform highp float u_crest;
 // One tone for every particle, used when u_monochrome is on; the speed
 // palette is still compiled in and is what an overlay drawn on its own uses.
 uniform vec4 u_ink;
@@ -429,6 +488,14 @@ void main() {
   // flow is read across the whole region, and a calm is still a flow.
   float weight = mix(0.6, 1.0, v_speed_t) * clamp(sqrt(v_near), 0.5, 1.0);
   color.a *= weight;
+  if (u_crest > 0.5) {
+    vec2 p = gl_PointCoord - 0.5;
+    float across = abs(dot(p, v_dir));
+    float along = abs(dot(p, vec2(-v_dir.y, v_dir.x)));
+    float mask = (1.0 - smoothstep(v_width * 0.5, v_width, across)) * (1.0 - smoothstep(0.3, 0.5, along));
+    if (mask <= 0.0) discard;
+    color.a *= mask * v_pulse;
+  }
   out_color = vec4(color.rgb * color.a, color.a);
 }`;
 
@@ -524,6 +591,7 @@ export class WindParticleLayer implements CustomLayerInterface {
 
   private quadVertexArray: WebGLVertexArrayObject | null = null;
   private indexVertexArray: WebGLVertexArrayObject | null = null;
+  private indexBuffer: WebGLBuffer | null = null;
   private framebuffer: WebGLFramebuffer | null = null;
 
   private windTexture: WebGLTexture | null = null;
@@ -534,6 +602,9 @@ export class WindParticleLayer implements CustomLayerInterface {
 
   private particleRes = 0;
   private particleCount = 0;
+  private fadeOpacity: number;
+  private crest = false;
+  private clock = 0;
 
   // Grid + quantization of the wind bundle currently configured.
   private width = 0;
@@ -578,8 +649,22 @@ export class WindParticleLayer implements CustomLayerInterface {
     options: Partial<WindParticleOptions> = {},
   ) {
     this.options = { ...WIND_PARTICLE_DEFAULTS, ...options };
+    this.fadeOpacity = this.options.fadeOpacity;
     this.particleRes = Math.ceil(Math.sqrt(this.options.count));
     this.particleCount = this.particleRes * this.particleRes;
+  }
+
+  setStyle(style: ParticleStyle): void {
+    const res = Math.ceil(Math.sqrt(style.count));
+    const recount = res !== this.particleRes;
+    if (!recount && style.fadeOpacity === this.fadeOpacity && style.crest === this.crest) return;
+    this.crest = style.crest;
+    this.fadeOpacity = style.fadeOpacity;
+    this.particleRes = res;
+    this.particleCount = res * res;
+    if (recount && this.gl) this.allocateParticles(this.gl);
+    this.trailsStale = true;
+    this.map?.triggerRepaint();
   }
 
   /** The magnitude the palette (and the pace) is normalised by. */
@@ -731,20 +816,59 @@ export class WindParticleLayer implements CustomLayerInterface {
     gl.enableVertexAttribArray(quadPosition);
     gl.vertexAttribPointer(quadPosition, 2, gl.FLOAT, false, 0, 0);
 
+    this.framebuffer = gl.createFramebuffer();
+
+    this.allocateParticles(gl);
+    this.paletteTexture = this.createTexture(gl, gl.LINEAR, gl.RGBA, 256, 1, buildWindSpeedPalette());
+    this.windTexture = null;
+    this.windUploaded = false;
+    this.screenTextures = null;
+    this.screenSize = [0, 0];
+    this.trailsStale = true;
+    this.lastFrameTime = 0;
+    this.uploadWind();
+  }
+
+  onRemove(): void {
+    this.map?.off("move", this.requestTrailClear);
+    this.map?.off("moveend", this.onMoveEnd);
+    this.map?.off("terrain", this.onMoveEnd);
+    this.map = null;
+    this.gl = null;
+    this.updateProgram = null;
+    this.drawProgram = null;
+    this.drawPrograms.clear();
+    this.fadeProgram = null;
+    this.screenProgram = null;
+    this.quadVertexArray = null;
+    this.indexVertexArray = null;
+    this.indexBuffer = null;
+    this.framebuffer = null;
+    this.windTexture = null;
+    this.paletteTexture = null;
+    this.stateTextures = null;
+    this.screenTextures = null;
+    this.windUploaded = false;
+  }
+
+  private allocateParticles(gl: WebGL2RenderingContext): void {
+    if (this.indexVertexArray) gl.deleteVertexArray(this.indexVertexArray);
+    if (this.indexBuffer) gl.deleteBuffer(this.indexBuffer);
+    for (const texture of this.stateTextures ?? []) gl.deleteTexture(texture);
+    this.reseed = this.seeds !== null;
+
     // One float index per particle for the point pass.
     this.indexVertexArray = gl.createVertexArray();
     gl.bindVertexArray(this.indexVertexArray);
     const indices = new Float32Array(this.particleCount);
     for (let index = 0; index < this.particleCount; index += 1) indices[index] = index;
-    const indexBuffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, indexBuffer);
+    this.indexBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.indexBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, indices, gl.STATIC_DRAW);
     // Every variant of the point pass binds a_index here (drawProgramFor).
     gl.enableVertexAttribArray(INDEX_ATTRIBUTE);
     gl.vertexAttribPointer(INDEX_ATTRIBUTE, 1, gl.FLOAT, false, 0, 0);
     gl.bindVertexArray(null);
-
-    this.framebuffer = gl.createFramebuffer();
 
     // Random initial particle positions, spread over the world square of
     // longitude and latitude fractions.
@@ -774,36 +898,6 @@ export class WindParticleLayer implements CustomLayerInterface {
         this.createTexture(gl, gl.NEAREST, gl.RGBA, this.particleRes, this.particleRes, state),
       ];
     }
-
-    this.paletteTexture = this.createTexture(gl, gl.LINEAR, gl.RGBA, 256, 1, buildWindSpeedPalette());
-    this.windTexture = null;
-    this.windUploaded = false;
-    this.screenTextures = null;
-    this.screenSize = [0, 0];
-    this.trailsStale = true;
-    this.lastFrameTime = 0;
-    this.uploadWind();
-  }
-
-  onRemove(): void {
-    this.map?.off("move", this.requestTrailClear);
-    this.map?.off("moveend", this.onMoveEnd);
-    this.map?.off("terrain", this.onMoveEnd);
-    this.map = null;
-    this.gl = null;
-    this.updateProgram = null;
-    this.drawProgram = null;
-    this.drawPrograms.clear();
-    this.fadeProgram = null;
-    this.screenProgram = null;
-    this.quadVertexArray = null;
-    this.indexVertexArray = null;
-    this.framebuffer = null;
-    this.windTexture = null;
-    this.paletteTexture = null;
-    this.stateTextures = null;
-    this.screenTextures = null;
-    this.windUploaded = false;
   }
 
   /** The point pass for this frame's projection, compiled on first use. */
@@ -833,6 +927,11 @@ export class WindParticleLayer implements CustomLayerInterface {
         "u_ink",
         "u_monochrome",
         "u_depth_ref",
+        "u_crest",
+        "u_viewport",
+        "u_time",
+        "u_crest_length",
+        "u_crest_thickness",
         ...DOMAIN_UNIFORM_NAMES,
         ...PROJECTION_UNIFORM_NAMES,
         ...TERRAIN_UNIFORM_NAMES,
@@ -1139,6 +1238,7 @@ export class WindParticleLayer implements CustomLayerInterface {
       elapsed = this.lastFrameTime === 0 ? 0 : Math.min((now - this.lastFrameTime) / 1000, 0.1);
       this.lastFrameTime = now;
     }
+    this.clock += elapsed;
     const [previousScreen, targetScreen] = this.screenTextures!;
     const [currentState, nextState] = this.stateTextures;
     const [screenWidth, screenHeight] = this.screenSize;
@@ -1158,7 +1258,7 @@ export class WindParticleLayer implements CustomLayerInterface {
       this.bindTarget(gl, targetScreen, screenWidth, screenHeight);
       this.trailsStale = false;
     } else {
-      this.drawQuadTexture(gl, this.fadeProgram, previousScreen, this.options.fadeOpacity, "u_fade");
+      this.drawQuadTexture(gl, this.fadeProgram, previousScreen, this.fadeOpacity, "u_fade");
     }
 
     const draw = this.drawProgram;
@@ -1175,7 +1275,13 @@ export class WindParticleLayer implements CustomLayerInterface {
     gl.uniform1f(draw.uniforms.u_monochrome!, ink ? 1 : 0);
     gl.uniform4f(draw.uniforms.u_ink!, ink?.[0] ?? 1, ink?.[1] ?? 1, ink?.[2] ?? 1, ink?.[3] ?? 1);
     gl.uniform1f(draw.uniforms.u_particles_res!, this.particleRes);
+    const ratio = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
     gl.uniform1f(draw.uniforms.u_point_size!, Math.min(3, Math.max(1, 1.3 * (window.devicePixelRatio || 1))));
+    gl.uniform1f(draw.uniforms.u_crest!, this.crest ? 1 : 0);
+    gl.uniform2f(draw.uniforms.u_viewport!, screenWidth / 2, screenHeight / 2);
+    gl.uniform1f(draw.uniforms.u_time!, this.clock);
+    gl.uniform1f(draw.uniforms.u_crest_length!, CREST_LENGTH_PX * ratio);
+    gl.uniform1f(draw.uniforms.u_crest_thickness!, CREST_THICKNESS_PX * ratio);
     gl.uniform1f(draw.uniforms.u_depth_ref!, this.depthReference(input));
     gl.bindVertexArray(this.indexVertexArray);
     if (tiles) {

@@ -18,7 +18,7 @@ import { DATA_ORIGIN, SITE_NAME, SITE_ORIGIN } from "./site";
 
 /** The site's author node in the static JSON-LD graph (`index.html`), which
  * every dataset page keeps: the build checks the graph still carries it. */
-export const PERSON_ID = "https://github.com/ringsaturn#person";
+export const PERSON_ID = `${SITE_ORIGIN}/#publisher`;
 /** The site-wide dataset node in the same graph, which each page's dataset
  * is a part of. */
 export const SITE_DATASET_ID = `${SITE_ORIGIN}/#data`;
@@ -97,6 +97,9 @@ const MODEL_EYEBROW: Record<ForecastModelId, string> = {
   arpege: "MÉTÉO-FRANCE / ARPEGE (0.25°)",
   gsm: "JMA / GSM (1.25°)",
   cmageps: "CMA / GRAPES GEPS ENSEMBLE (0.25°)",
+  cmemsphy: "COPERNICUS MARINE / GLOBAL OCEAN PHY (1/12°)",
+  cmemswav: "COPERNICUS MARINE / GLOBAL OCEAN WAVES (1/12°)",
+  wenhai: "WENHAI-E2E / GLOBAL OCEAN AI (1/12°)",
   woof: "RECAST / WOOF WRF-ARW NEST FUJI",
   efas: "COPERNICUS EMS / EFAS v5 HRES (1′)",
   efaswb: "COPERNICUS EMS / EFAS v5 WATER BALANCE (1′)",

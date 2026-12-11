@@ -4,6 +4,8 @@
 import { layers as basemapLayers, namedFlavor } from "@protomaps/basemaps";
 import type { Map as MaplibreMap, MapOptions } from "maplibre-gl";
 import { type GroundId, variableSpec } from "../data/variables";
+import { pmtilesSourceUrl, registerPmtilesProtocol } from "../products/alerts/pmtiles";
+import { dataBaseUrl } from "../site/site";
 import { basemapLang } from "../ui/i18n/i18n";
 import { isDark, onPaper } from "../ui/theme";
 import { TERRAIN_ATTRIBUTION, TERRAIN_MESH_SOURCE, TERRAIN_SOURCE } from "./terrain/terrain";
@@ -150,17 +152,21 @@ export const RELIEF_OVER_FIELDS_LAYER = "hillshade_over_fields";
  * tints) is inserted: under the relief that shades it. */
 export const FIELD_ANCHOR_LAYER = RELIEF_OVER_FIELDS_LAYER;
 
-// A Protomaps key is bound to the origins it serves, so a page that builds
-// this shell on its own host brings its own (`VITE_PROTOMAPS_KEY`).
-const PROTOMAPS_KEY = import.meta.env.VITE_PROTOMAPS_KEY || "249bb192fefe0a77";
+const PROTOMAPS_KEY = import.meta.env.VITE_PROTOMAPS_KEY || "";
 
-// A self-hosted shell can point the basemap at its own mirror: the vector
-// tile template (`VITE_BASEMAP_TILES`) and the root holding Protomaps'
-// `fonts/` and `sprites/` (`VITE_BASEMAP_ASSETS`), both absolute.
+// Self-hosted PMTiles archive by default (served under /data/basemap/world.pmtiles),
+// or an explicit tile template / Protomaps key if configured at build time.
 const BASEMAP_TILES =
-  import.meta.env.VITE_BASEMAP_TILES || `https://api.protomaps.com/tiles/v4/{z}/{x}/{y}.mvt?key=${PROTOMAPS_KEY}`;
+  import.meta.env.VITE_BASEMAP_TILES ||
+  (PROTOMAPS_KEY ? `https://api.protomaps.com/tiles/v4/{z}/{x}/{y}.mvt?key=${PROTOMAPS_KEY}` : "");
 
 const BASEMAP_ASSETS = import.meta.env.VITE_BASEMAP_ASSETS || "https://protomaps.github.io/basemaps-assets";
+
+function localBasemapPmtilesUrl(): string {
+  const base = typeof window !== "undefined" ? window.location.href : "http://localhost/";
+  const archive = new URL(`${dataBaseUrl()}basemap/world.pmtiles`, base).href;
+  return pmtilesSourceUrl(archive);
+}
 
 // maplibre-gl 6 does not re-export the style-spec types; take the style
 // object's type from the map options that consume it.
@@ -239,6 +245,7 @@ export function syncReliefLayers(map: MaplibreMap): void {
 }
 
 export function buildBasemapStyle(): BasemapStyle {
+  if (!BASEMAP_TILES) registerPmtilesProtocol();
   const theme = currentBasemapTheme();
   const darkGround = luminance(theme.ocean) < 0.5;
   const flavorName = isDark ? "dark" : LIGHT_FLAVOR;
@@ -253,14 +260,18 @@ export function buildBasemapStyle(): BasemapStyle {
     glyphs: `${BASEMAP_ASSETS}/fonts/{fontstack}/{range}.pbf`,
     sprite: `${BASEMAP_ASSETS}/sprites/v4/${flavorName}`,
     sources: {
-      // Inline tile URLs (no TileJSON fetch) so the shell still boots — dark
-      // ocean, no basemap — when api.protomaps.com is unreachable.
-      protomaps: {
-        type: "vector",
-        tiles: [BASEMAP_TILES],
-        maxzoom: 15,
-        attribution: "Protomaps © OpenStreetMap contributors",
-      },
+      protomaps: BASEMAP_TILES
+        ? {
+            type: "vector",
+            tiles: [BASEMAP_TILES],
+            maxzoom: 15,
+            attribution: "Protomaps © OpenStreetMap contributors",
+          }
+        : {
+            type: "vector",
+            url: localBasemapPmtilesUrl(),
+            attribution: "Protomaps © OpenStreetMap contributors",
+          },
       // The relief is inline too, and for the same reason: a TileJSON round
       // trip in front of the first paint buys nothing the constants above
       // do not already say.

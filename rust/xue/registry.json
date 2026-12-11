@@ -4555,6 +4555,454 @@
         "gdal": []
       }
     },
+    "sst": {
+      "label": "Sea surface temperature",
+      "unit": "°C",
+      "parameter": {
+        "discipline": 10,
+        "parameterCategory": 3,
+        "parameterNumber": 0,
+        "typeOfFirstFixedSurface": 1,
+        "scaleFactorOfFirstFixedSurface": 0,
+        "scaledValueOfFirstFixedSurface": 0
+      },
+      "quantization": {
+        "quality": {
+          "type": "linear",
+          "offset": -3.0,
+          "scale": 0.2,
+          "minimumCode": 0,
+          "maximumCode": 205,
+          "nodataCode": 255
+        },
+        "compact": {
+          "type": "linear",
+          "offset": -3.0,
+          "scale": 0.25,
+          "minimumCode": 0,
+          "maximumCode": 164,
+          "nodataCode": 255
+        },
+        "balanced": {
+          "type": "linear",
+          "offset": -3.0,
+          "scale": 0.2,
+          "minimumCode": 0,
+          "maximumCode": 205,
+          "nodataCode": 255
+        }
+      },
+      "valueRange": [
+        -3,
+        38
+      ],
+      "fillValues": [],
+      "static": false,
+      "predictor": "delta",
+      "decimation": "sample",
+      "companions": [
+        "poster"
+      ],
+      "conversion": {
+        "rule": "celsius"
+      },
+      "match": {
+        "gribElement": "",
+        "indexField": "",
+        "excludedIndexPhrases": [],
+        "indexQualifier": "",
+        "alternateIndexFields": [],
+        "ecmwfParam": "",
+        "ecmwfAlternateParams": [],
+        "openMeteo": "",
+        "dwdParam": "",
+        "mrmsProduct": "",
+        "gdalUnit": "C",
+        "statistical": null,
+        "aliases": [],
+        "alternates": [],
+        "gdal": []
+      }
+    },
+    "uo": {
+      "label": "U surface ocean current",
+      "unit": "m/s",
+      "parameter": {
+        "discipline": 10,
+        "parameterCategory": 1,
+        "parameterNumber": 2,
+        "typeOfFirstFixedSurface": 1,
+        "scaleFactorOfFirstFixedSurface": 0,
+        "scaledValueOfFirstFixedSurface": 0
+      },
+      "quantization": {
+        "quality": {
+          "type": "linear",
+          "offset": -3.0,
+          "scale": 0.025,
+          "minimumCode": 0,
+          "maximumCode": 240,
+          "nodataCode": 255
+        },
+        "compact": {
+          "type": "linear",
+          "offset": -3.0,
+          "scale": 0.05,
+          "minimumCode": 0,
+          "maximumCode": 120,
+          "nodataCode": 255
+        },
+        "balanced": {
+          "type": "linear",
+          "offset": -3.0,
+          "scale": 0.025,
+          "minimumCode": 0,
+          "maximumCode": 240,
+          "nodataCode": 255
+        }
+      },
+      "valueRange": [
+        -3.0,
+        3.0
+      ],
+      "fillValues": [],
+      "static": false,
+      "predictor": "delta",
+      "decimation": "sample",
+      "companions": [
+        "poster"
+      ],
+      "conversion": {
+        "rule": "none",
+        "acceptedUnits": [
+          "m/s",
+          "m/sec",
+          "ms-1",
+          "ms^-1",
+          "mps"
+        ]
+      },
+      "match": {
+        "gribElement": "",
+        "indexField": "",
+        "excludedIndexPhrases": [],
+        "indexQualifier": "",
+        "alternateIndexFields": [],
+        "ecmwfParam": "",
+        "ecmwfAlternateParams": [],
+        "openMeteo": "",
+        "dwdParam": "",
+        "mrmsProduct": "",
+        "gdalUnit": "m/s",
+        "statistical": null,
+        "aliases": [],
+        "alternates": [],
+        "gdal": []
+      }
+    },
+    "vo": {
+      "label": "V surface ocean current",
+      "unit": "m/s",
+      "parameter": {
+        "discipline": 10,
+        "parameterCategory": 1,
+        "parameterNumber": 3,
+        "typeOfFirstFixedSurface": 1,
+        "scaleFactorOfFirstFixedSurface": 0,
+        "scaledValueOfFirstFixedSurface": 0
+      },
+      "quantization": {
+        "quality": {
+          "type": "linear",
+          "offset": -3.0,
+          "scale": 0.025,
+          "minimumCode": 0,
+          "maximumCode": 240,
+          "nodataCode": 255
+        },
+        "compact": {
+          "type": "linear",
+          "offset": -3.0,
+          "scale": 0.05,
+          "minimumCode": 0,
+          "maximumCode": 120,
+          "nodataCode": 255
+        },
+        "balanced": {
+          "type": "linear",
+          "offset": -3.0,
+          "scale": 0.025,
+          "minimumCode": 0,
+          "maximumCode": 240,
+          "nodataCode": 255
+        }
+      },
+      "valueRange": [
+        -3.0,
+        3.0
+      ],
+      "fillValues": [],
+      "static": false,
+      "predictor": "delta",
+      "decimation": "sample",
+      "companions": [
+        "poster"
+      ],
+      "conversion": {
+        "rule": "none",
+        "acceptedUnits": [
+          "m/s",
+          "m/sec",
+          "ms-1",
+          "ms^-1",
+          "mps"
+        ]
+      },
+      "match": {
+        "gribElement": "",
+        "indexField": "",
+        "excludedIndexPhrases": [],
+        "indexQualifier": "",
+        "alternateIndexFields": [],
+        "ecmwfParam": "",
+        "ecmwfAlternateParams": [],
+        "openMeteo": "",
+        "dwdParam": "",
+        "mrmsProduct": "",
+        "gdalUnit": "m/s",
+        "statistical": null,
+        "aliases": [],
+        "alternates": [],
+        "gdal": []
+      }
+    },
+    "zos": {
+      "label": "Sea surface height",
+      "unit": "m",
+      "parameter": {
+        "discipline": 10,
+        "parameterCategory": 3,
+        "parameterNumber": 1,
+        "typeOfFirstFixedSurface": 1,
+        "scaleFactorOfFirstFixedSurface": 0,
+        "scaledValueOfFirstFixedSurface": 0
+      },
+      "quantization": {
+        "quality": {
+          "type": "linear",
+          "offset": -2.5,
+          "scale": 0.02,
+          "minimumCode": 0,
+          "maximumCode": 250,
+          "nodataCode": 255
+        },
+        "compact": {
+          "type": "linear",
+          "offset": -2.5,
+          "scale": 0.04,
+          "minimumCode": 0,
+          "maximumCode": 125,
+          "nodataCode": 255
+        },
+        "balanced": {
+          "type": "linear",
+          "offset": -2.5,
+          "scale": 0.02,
+          "minimumCode": 0,
+          "maximumCode": 250,
+          "nodataCode": 255
+        }
+      },
+      "valueRange": [
+        -2.5,
+        2.5
+      ],
+      "fillValues": [],
+      "static": false,
+      "predictor": "delta",
+      "decimation": "sample",
+      "companions": [
+        "poster"
+      ],
+      "conversion": {
+        "rule": "none",
+        "acceptedUnits": [
+          "m",
+          "metre",
+          "meter",
+          "metres",
+          "meters"
+        ]
+      },
+      "match": {
+        "gribElement": "",
+        "indexField": "",
+        "excludedIndexPhrases": [],
+        "indexQualifier": "",
+        "alternateIndexFields": [],
+        "ecmwfParam": "",
+        "ecmwfAlternateParams": [],
+        "openMeteo": "",
+        "dwdParam": "",
+        "mrmsProduct": "",
+        "gdalUnit": "m",
+        "statistical": null,
+        "aliases": [],
+        "alternates": [],
+        "gdal": []
+      }
+    },
+    "sss": {
+      "label": "Sea surface salinity",
+      "unit": "PSU",
+      "parameter": {
+        "discipline": 10,
+        "parameterCategory": 3,
+        "parameterNumber": 3,
+        "typeOfFirstFixedSurface": 1,
+        "scaleFactorOfFirstFixedSurface": 0,
+        "scaledValueOfFirstFixedSurface": 0
+      },
+      "quantization": {
+        "quality": {
+          "type": "linear",
+          "offset": 0.0,
+          "scale": 0.2,
+          "minimumCode": 0,
+          "maximumCode": 210,
+          "nodataCode": 255
+        },
+        "compact": {
+          "type": "linear",
+          "offset": 0.0,
+          "scale": 0.25,
+          "minimumCode": 0,
+          "maximumCode": 168,
+          "nodataCode": 255
+        },
+        "balanced": {
+          "type": "linear",
+          "offset": 0.0,
+          "scale": 0.2,
+          "minimumCode": 0,
+          "maximumCode": 210,
+          "nodataCode": 255
+        }
+      },
+      "valueRange": [
+        0,
+        42
+      ],
+      "fillValues": [],
+      "static": false,
+      "predictor": "delta",
+      "decimation": "sample",
+      "companions": [
+        "poster"
+      ],
+      "conversion": {
+        "rule": "none",
+        "acceptedUnits": [
+          "1e-3",
+          "PSU",
+          "psu",
+          "1"
+        ]
+      },
+      "match": {
+        "gribElement": "",
+        "indexField": "",
+        "excludedIndexPhrases": [],
+        "indexQualifier": "",
+        "alternateIndexFields": [],
+        "ecmwfParam": "",
+        "ecmwfAlternateParams": [],
+        "openMeteo": "",
+        "dwdParam": "",
+        "mrmsProduct": "",
+        "gdalUnit": "1e-3",
+        "statistical": null,
+        "aliases": [],
+        "alternates": [],
+        "gdal": []
+      }
+    },
+    "mld": {
+      "label": "Ocean mixed layer depth",
+      "unit": "m",
+      "parameter": {
+        "discipline": 10,
+        "parameterCategory": 4,
+        "parameterNumber": 1,
+        "typeOfFirstFixedSurface": 1,
+        "scaleFactorOfFirstFixedSurface": 0,
+        "scaledValueOfFirstFixedSurface": 0
+      },
+      "quantization": {
+        "quality": {
+          "type": "linear",
+          "offset": 0.0,
+          "scale": 2.0,
+          "minimumCode": 0,
+          "maximumCode": 250,
+          "nodataCode": 255
+        },
+        "compact": {
+          "type": "linear",
+          "offset": 0.0,
+          "scale": 4.0,
+          "minimumCode": 0,
+          "maximumCode": 125,
+          "nodataCode": 255
+        },
+        "balanced": {
+          "type": "linear",
+          "offset": 0.0,
+          "scale": 2.0,
+          "minimumCode": 0,
+          "maximumCode": 250,
+          "nodataCode": 255
+        }
+      },
+      "valueRange": [
+        0,
+        500
+      ],
+      "fillValues": [],
+      "static": false,
+      "predictor": "delta",
+      "decimation": "sample",
+      "companions": [
+        "poster"
+      ],
+      "conversion": {
+        "rule": "none",
+        "acceptedUnits": [
+          "m",
+          "metre",
+          "meter",
+          "metres",
+          "meters"
+        ]
+      },
+      "match": {
+        "gribElement": "",
+        "indexField": "",
+        "excludedIndexPhrases": [],
+        "indexQualifier": "",
+        "alternateIndexFields": [],
+        "ecmwfParam": "",
+        "ecmwfAlternateParams": [],
+        "openMeteo": "",
+        "dwdParam": "",
+        "mrmsProduct": "",
+        "gdalUnit": "m",
+        "statistical": null,
+        "aliases": [],
+        "alternates": [],
+        "gdal": []
+      }
+    },
     "ir104": {
       "label": "Brightness temperature, 10.4 µm",
       "unit": "K",
@@ -32777,6 +33225,13 @@
         "clw12000"
       ]
     },
+    "current": {
+      "kind": "vector",
+      "members": [
+        "uo",
+        "vo"
+      ]
+    },
     "dustcf": {
       "kind": "composite",
       "members": [
@@ -35756,6 +36211,248 @@
       ],
       "variantFactors": [
         2
+      ],
+      "seriesBundleIds": [],
+      "fetchConcurrency": 4,
+      "observation": false,
+      "windowHours": null,
+      "cadenceSeconds": null,
+      "objectCadenceSeconds": null,
+      "seriesFile": true,
+      "downsample": null,
+      "cycleHours": 24,
+      "longCycles": [],
+      "longCycleSteps": [],
+      "gridRelativeWinds": false,
+      "gaussianN": null,
+      "video": false,
+      "catCalibration": []
+    },
+    "cmemsphy": {
+      "id": "cmemsphy",
+      "manifestModel": "CMEMS-PHY",
+      "product": "glo-phy-0083",
+      "latestFilename": "latest-cmemsphy.json",
+      "steps": [
+        [
+          240,
+          1
+        ]
+      ],
+      "inputVariableIds": [
+        "sst",
+        "uo",
+        "vo",
+        "zos",
+        "sss",
+        "mld"
+      ],
+      "accumulatedPrecipitation": false,
+      "companionFiles": [],
+      "averagedPrecipitation": false,
+      "intervalPrecipitation": false,
+      "windowedPrecipitation": false,
+      "averageWindowHours": 6,
+      "accumulationWindowHours": 12,
+      "firstHour": 0,
+      "optionalAtAnalysis": [],
+      "statisticalProcesses": [],
+      "bands": [],
+      "ensembles": [],
+      "intervalPrecipitationPairs": [],
+      "variableFirstHours": [],
+      "variableStepHours": [],
+      "platform": null,
+      "openMeteo": null,
+      "gridStep": null,
+      "region": null,
+      "bundleScalarIds": [
+        "sst",
+        "zos",
+        "sss",
+        "mld"
+      ],
+      "coreBundleIds": [
+        "sst"
+      ],
+      "bundleVectorIds": [
+        "current"
+      ],
+      "bundleCompositeIds": [],
+      "bundleVolumeIds": [],
+      "productionGrid": [
+        4320,
+        2041
+      ],
+      "tile": [
+        120,
+        120
+      ],
+      "variantFactors": [
+        2,
+        4
+      ],
+      "seriesBundleIds": [],
+      "fetchConcurrency": 2,
+      "observation": false,
+      "windowHours": null,
+      "cadenceSeconds": null,
+      "objectCadenceSeconds": null,
+      "seriesFile": true,
+      "downsample": null,
+      "cycleHours": 24,
+      "longCycles": [],
+      "longCycleSteps": [],
+      "gridRelativeWinds": false,
+      "gaussianN": null,
+      "video": false,
+      "catCalibration": []
+    },
+    "cmemswav": {
+      "id": "cmemswav",
+      "manifestModel": "CMEMS-WAV",
+      "product": "glo-wav-0083",
+      "latestFilename": "latest-cmemswav.json",
+      "steps": [
+        [
+          216,
+          3
+        ]
+      ],
+      "inputVariableIds": [
+        "htsgw",
+        "dirpw",
+        "perpw",
+        "wvhgt",
+        "wvdir",
+        "wvper",
+        "swhgt",
+        "swdir",
+        "swper"
+      ],
+      "accumulatedPrecipitation": false,
+      "companionFiles": [],
+      "averagedPrecipitation": false,
+      "intervalPrecipitation": false,
+      "windowedPrecipitation": false,
+      "averageWindowHours": 6,
+      "accumulationWindowHours": 12,
+      "firstHour": 0,
+      "optionalAtAnalysis": [],
+      "statisticalProcesses": [],
+      "bands": [],
+      "ensembles": [],
+      "intervalPrecipitationPairs": [],
+      "variableFirstHours": [],
+      "variableStepHours": [],
+      "platform": null,
+      "openMeteo": null,
+      "gridStep": null,
+      "region": null,
+      "bundleScalarIds": [
+        "perpw",
+        "wvper",
+        "swper"
+      ],
+      "coreBundleIds": [
+        "wave"
+      ],
+      "bundleVectorIds": [
+        "wave",
+        "windwave",
+        "swell"
+      ],
+      "bundleCompositeIds": [],
+      "bundleVolumeIds": [],
+      "productionGrid": [
+        4320,
+        2041
+      ],
+      "tile": [
+        120,
+        120
+      ],
+      "variantFactors": [
+        2,
+        4
+      ],
+      "seriesBundleIds": [],
+      "fetchConcurrency": 2,
+      "observation": false,
+      "windowHours": null,
+      "cadenceSeconds": null,
+      "objectCadenceSeconds": null,
+      "seriesFile": true,
+      "downsample": null,
+      "cycleHours": 24,
+      "longCycles": [],
+      "longCycleSteps": [],
+      "gridRelativeWinds": false,
+      "gaussianN": null,
+      "video": false,
+      "catCalibration": []
+    },
+    "wenhai": {
+      "id": "wenhai",
+      "manifestModel": "WENHAI-E2E",
+      "product": "wenhai-e2e-0083",
+      "latestFilename": "latest-wenhai.json",
+      "steps": [
+        [
+          360,
+          24
+        ]
+      ],
+      "inputVariableIds": [
+        "sst",
+        "uo",
+        "vo",
+        "zos",
+        "sss"
+      ],
+      "accumulatedPrecipitation": false,
+      "companionFiles": [],
+      "averagedPrecipitation": false,
+      "intervalPrecipitation": false,
+      "windowedPrecipitation": false,
+      "averageWindowHours": 6,
+      "accumulationWindowHours": 12,
+      "firstHour": 0,
+      "optionalAtAnalysis": [],
+      "statisticalProcesses": [],
+      "bands": [],
+      "ensembles": [],
+      "intervalPrecipitationPairs": [],
+      "variableFirstHours": [],
+      "variableStepHours": [],
+      "platform": null,
+      "openMeteo": null,
+      "gridStep": null,
+      "region": null,
+      "bundleScalarIds": [
+        "sst",
+        "zos",
+        "sss"
+      ],
+      "coreBundleIds": [
+        "sst"
+      ],
+      "bundleVectorIds": [
+        "current"
+      ],
+      "bundleCompositeIds": [],
+      "bundleVolumeIds": [],
+      "productionGrid": [
+        4320,
+        2041
+      ],
+      "tile": [
+        120,
+        120
+      ],
+      "variantFactors": [
+        2,
+        4
       ],
       "seriesBundleIds": [],
       "fetchConcurrency": 4,

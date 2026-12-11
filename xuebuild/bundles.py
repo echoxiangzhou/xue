@@ -135,6 +135,8 @@ WIND_80M_BUNDLE_ID = "wind80m"
 # on the 100 m surface, a vector bundle of its own.
 WIND_100M_COMPONENT_IDS = ("ugrd100m", "vgrd100m")
 WIND_100M_BUNDLE_ID = "wind100m"
+CURRENT_COMPONENT_IDS = ("uo", "vo")
+CURRENT_BUNDLE_ID = "current"
 
 # The clear-air turbulence index on each of its surfaces: the deformation is
 # taken on the surface itself, the vertical shear across the pair of
@@ -200,6 +202,7 @@ BUNDLES: dict[str, BundleSpec] = {
         BundleSpec(WIND_BUNDLE_ID, "vector", members=WIND_COMPONENT_IDS),
         BundleSpec(WIND_80M_BUNDLE_ID, "vector", members=WIND_80M_COMPONENT_IDS),
         BundleSpec(WIND_100M_BUNDLE_ID, "vector", members=WIND_100M_COMPONENT_IDS),
+        BundleSpec(CURRENT_BUNDLE_ID, "vector", members=CURRENT_COMPONENT_IDS),
         # The isobaric wind on every surface its components are registered
         # on, the stratospheric ones included.
         *(

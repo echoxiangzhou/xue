@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F3EFE6" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000" />
-    <meta name="description" content="Build and send requests to the Xue data API, with the latitude and longitude to grid cell lookup for /v1/cell done in the page." />
-    <title>API console · Xue</title>
+    <meta name="description" content="Build and send requests to the weather data API, with the latitude and longitude to grid cell lookup for /v1/cell done in the page." />
+    <title>API console</title>
 
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
@@ -15,8 +15,6 @@
 
     <!-- A developer tool, not content: kept out of the index and the sitemap. -->
     <meta name="robots" content="noindex" />
-    <link rel="preconnect" href="https://xue-api.ringsaturn.me" crossorigin />
-    <link rel="preconnect" href="https://dataset.ringsaturn.me" crossorigin />
 
     <!-- Settled before the first paint; see the note in index.html. -->
     <script>
@@ -60,8 +58,8 @@
         </p>
         <p class="metrics-not-sla">
           The API is experimental, with no availability promise. The contract is
-          <a href="https://github.com/ringsaturn/xue/blob/main/docs/api.md" target="_blank" rel="noreferrer">docs/api.md</a>;
-          the OpenAPI reference is at <a id="api-docs-link" href="https://xue-api.ringsaturn.me/docs/" target="_blank" rel="noreferrer">/docs</a>.
+          ;
+          the OpenAPI reference is at <a id="api-docs-link" href="http://10.16.202.38:8091/docs/" target="_blank" rel="noreferrer">/docs</a>.
         </p>
       </header>
 
@@ -96,9 +94,7 @@
       <section class="api-response" id="api-response" aria-live="polite" hidden></section>
 
       <footer class="source-note">
-        <a href="https://github.com/ringsaturn/xue" target="_blank" rel="noreferrer">GitHub</a>,
-        <a href="https://github.com/ringsaturn/xue/blob/main/docs/api.md" target="_blank" rel="noreferrer">API spec</a>
-      </footer>
+        </footer>
     </main>
     <script type="module" src="/src/pages/apiconsole/apiconsole.ts"></script>
   </body>

@@ -134,7 +134,7 @@ export const WORDS: Record<PageLang, Words> = {
     season: (season) => `${season} tropical cyclone season`,
     seasonIntro: (season, storms) =>
       `${storms} numbered storms of the ${season} season, by basin, with their best tracks and forecast verification.`,
-    home: "Xue",
+    home: "Weather",
     title: (kind, local, _issued, year) => `${kind} ${local} (${year}): track, intensity and forecast verification`,
     summary: (f) =>
       `${f.kind} ${f.name} was tracked in the ${f.basin} from ${date(f.first)} to ${date(f.last)} (${f.days} days)` +
@@ -179,7 +179,7 @@ export const WORDS: Record<PageLang, Words> = {
     archiveIntro: "2023 年以来的每一个编号热带气旋：各预报中心的最佳路径、为它做过的每一次预报，以及每次偏了多远。",
     season: (season) => `${season} 年热带气旋季`,
     seasonIntro: (season, storms) => `${season} 年季的 ${storms} 个编号风暴，按海域列出，附最佳路径与预报检验。`,
-    home: "Xue",
+    home: "Weather",
     title: (kind, local, issued, year) => `${kind}${local}（${issued}，${year}）路径、强度与预报检验`,
     summary: (f) =>
       `${f.kind}${f.name}活动于${f.basin}，自 ${date(f.first)} 至 ${date(f.last)}，共 ${f.days} 天` +
@@ -216,7 +216,7 @@ export const WORDS: Record<PageLang, Words> = {
     archiveIntro: "2023 年以來的每一個編號熱帶氣旋：各預報中心的最佳路徑、為它做過的每一次預報，以及每次偏了多遠。",
     season: (season) => `${season} 年熱帶氣旋季`,
     seasonIntro: (season, storms) => `${season} 年季的 ${storms} 個編號風暴，按海域列出，附最佳路徑與預報檢驗。`,
-    home: "Xue",
+    home: "Weather",
     title: (kind, local, issued, year) => `${kind}${local}（${issued}，${year}）路徑、強度與預報檢驗`,
     summary: (f) =>
       `${f.kind}${f.name}活動於${f.basin}，自 ${date(f.first)} 至 ${date(f.last)}，共 ${f.days} 天` +
@@ -255,7 +255,7 @@ export const WORDS: Record<PageLang, Words> = {
     season: (season) => `${season}年の熱帯低気圧シーズン`,
     seasonIntro: (season, storms) =>
       `${season}年シーズンの番号付きの嵐 ${storms} 個を海域別に、ベストトラックと予報検証とともに掲載。`,
-    home: "Xue",
+    home: "Weather",
     title: (kind, local, issued, year) => `${kind}${local}（${issued}、${year}年）の進路・強度・予報検証`,
     summary: (f) =>
       `${f.kind}${f.name}は${f.basin}で ${date(f.first)} から ${date(f.last)} まで（${f.days}日間）追跡され` +
@@ -297,7 +297,7 @@ export const WORDS: Record<PageLang, Words> = {
     season: (season) => `${season}년 열대저기압 시즌`,
     seasonIntro: (season, storms) =>
       `${season}년 시즌의 번호가 붙은 폭풍 ${storms}개를 해역별로, 베스트 트랙과 예보 검증과 함께.`,
-    home: "Xue",
+    home: "Weather",
     title: (kind, local, issued, year) => `${kind} ${local}(${issued}, ${year}) 진로·강도·예보 검증`,
     summary: (f) =>
       `${f.kind} ${f.name}은(는) ${f.basin}에서 ${date(f.first)}부터 ${date(f.last)}까지(${f.days}일) 추적되었으며` +
@@ -569,13 +569,8 @@ function jsonLd(value: unknown): string {
 }
 
 /** Who makes the pages and the data, as the home page's graph names them. */
-const CREATOR = {
-  "@type": "Person",
-  "@id": "https://github.com/ringsaturn#person",
-  name: "Han Xiao",
-  url: "https://github.com/ringsaturn",
-};
-const DATA_LICENSE = "https://github.com/ringsaturn/xue#data-and-licensing";
+const CREATOR = { "@type": "Organization", "@id": `${SITE_ORIGIN}/#publisher`, name: SITE_NAME, url: `${SITE_ORIGIN}/` };
+const DATA_LICENSE = `${SITE_ORIGIN}/`;
 
 /** The track's extent as a schema.org `GeoShape` box ("south west north
  * east"), or null for a track across the antimeridian, which a box written

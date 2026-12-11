@@ -524,6 +524,22 @@ assert tuple(QUALITY_SATELLITE) == (
     + ZHOUYE_COMPONENT_IDS
     + TRUE_COLOR_COMPONENT_IDS
 )
+QUALITY_CMEMS_OCEAN = {
+    "sst": TemperatureCodebook(minimum=-3.0, maximum=38.0, step=0.2, name="sst"),
+    "uo": TemperatureCodebook(minimum=-3.0, maximum=3.0, step=0.025, name="uo"),
+    "vo": TemperatureCodebook(minimum=-3.0, maximum=3.0, step=0.025, name="vo"),
+    "zos": TemperatureCodebook(minimum=-2.5, maximum=2.5, step=0.02, name="zos"),
+    "sss": TemperatureCodebook(minimum=0.0, maximum=42.0, step=0.2, name="sss"),
+    "mld": TemperatureCodebook(minimum=0.0, maximum=500.0, step=2.0, name="mld"),
+}
+COMPACT_CMEMS_OCEAN = {
+    "sst": TemperatureCodebook(minimum=-3.0, maximum=38.0, step=0.25, name="sst"),
+    "uo": TemperatureCodebook(minimum=-3.0, maximum=3.0, step=0.05, name="uo"),
+    "vo": TemperatureCodebook(minimum=-3.0, maximum=3.0, step=0.05, name="vo"),
+    "zos": TemperatureCodebook(minimum=-2.5, maximum=2.5, step=0.04, name="zos"),
+    "sss": TemperatureCodebook(minimum=0.0, maximum=42.0, step=0.25, name="sss"),
+    "mld": TemperatureCodebook(minimum=0.0, maximum=500.0, step=4.0, name="mld"),
+}
 QUALITY_OCEAN = {
     "tmpsfc": QUALITY_SURFACE_TEMPERATURE,
     "icec": QUALITY_ICE_COVER,
@@ -1000,6 +1016,7 @@ PROFILES: dict[str, dict[str, TemperatureCodebook | PrecipitationCodebook]] = {
         "aurora": QUALITY_AURORA,
         **QUALITY_CLOUD_LAYER,
         **QUALITY_OCEAN,
+        **QUALITY_CMEMS_OCEAN,
         **QUALITY_WAVE_PARTITIONS,
         **QUALITY_SOIL,
         **QUALITY_SATELLITE,
@@ -1042,6 +1059,7 @@ PROFILES: dict[str, dict[str, TemperatureCodebook | PrecipitationCodebook]] = {
         "aurora": COMPACT_AURORA,
         **COMPACT_CLOUD_LAYER,
         **COMPACT_OCEAN,
+        **COMPACT_CMEMS_OCEAN,
         **COMPACT_WAVE_PARTITIONS,
         **COMPACT_SOIL,
         **COMPACT_SATELLITE,
@@ -1096,6 +1114,7 @@ PROFILES: dict[str, dict[str, TemperatureCodebook | PrecipitationCodebook]] = {
         "aurora": COMPACT_AURORA,
         **COMPACT_CLOUD_LAYER,
         **QUALITY_OCEAN,
+        **QUALITY_CMEMS_OCEAN,
         "icec": COMPACT_ICE_COVER,
         **QUALITY_WAVE_PARTITIONS,
         **QUALITY_SOIL,

@@ -14,15 +14,15 @@ export const en = {
   /** The live viewer's document title, what a search result for `/` shows:
    * the field by its localized label, the kind of thing this is, and the
    * model with its horizon (`{hours}H` stays as the instrument reads it).
-   * `· Xue` is appended by pagemeta.ts. */
+   * `· this platform` is appended by pagemeta.ts. */
   pageTitleLive: "{variable} forecast map · {model} {hours}H",
   /** The same for a live observation dataset (a rolling window): no
    * forecast, and `{hours}` is how far back the window reaches. */
   pageTitleLiveObservation: "{variable} observation map · {model} · last {hours}H",
   /** The static titles of the pages the build writes per language (the
    * shell retitles a live view at run time with `pageTitleLive`): the home
-   * after `Xue · `, a dataset's page by its kind (`{model}` is the table's
-   * label, `HRRR`), and the API console; `· Xue` follows the last two. */
+   * after `this platform · `, a dataset's page by its kind (`{model}` is the table's
+   * label, `HRRR`), and the API console; `· this platform` follows the last two. */
   pageTitleHome: "Live weather models, radar and satellite",
   pageTitleModelForecast: "{model} live forecast maps",
   pageTitleModelObservation: "{model} live observation maps",
@@ -395,7 +395,7 @@ export const en = {
   /** The `cma-areas` boundaries the China and Hong Kong warnings are drawn
    * by (docs/alerts.md §9.4): whose outlines they are; cnmaps-data and
    * Amap stay as written. */
-  creditsCnmaps: "Warning area boundaries in China: Amap outlines via cnmaps-data (MIT), GCJ-02 → WGS84 by xue",
+  creditsCnmaps: "Warning area boundaries in China: Amap outlines via cnmaps-data (MIT), GCJ-02 → WGS84",
   /** China's warnings as WMO's SWIC aggregates them; SWIC's terms ask
    * that the issuing services be named. The gap clause says what SWIC
    * does not carry (docs/alerts.md §10.5). */
@@ -408,7 +408,7 @@ export const en = {
   /** The `tw-areas` boundaries the Taiwan warnings are drawn by
    * (docs/alerts.md §9.5). */
   creditsMoiTowns:
-    "Warning area boundaries in Taiwan: MOI township boundaries (NLSC), OGDL-Taiwan 1.0, counties merged and tiled by xue",
+    "Warning area boundaries in Taiwan: MOI township boundaries (NLSC), OGDL-Taiwan 1.0, counties merged and tiled",
   /** FMI's global air-quality model; the model name stays as written. */
   creditsSilam: "Air-quality forecast: FMI SILAM v6.1 global 0.2°, CC BY 4.0",
   /** The seasonal run: one forecast nine months deep, so the strip under
@@ -482,7 +482,7 @@ export const en = {
   /** The documentation site under /docs/: written in English only, which
    * the row says in every language. */
   creditsDocs: "Specifications, developer notes and the Rust API (English)",
-  creditsCode: "Source code: ringsaturn/xue",
+  creditsCode: "",
   creditsLicences: "Licences of the bundled software and data",
   caseTag: "Case",
   caseSummaryAria: "Case summary",
@@ -507,9 +507,9 @@ export const en = {
   downloadedBytes: "Downloaded",
   formatLabel: "Format",
   // The data card's readout for a session on the Zarr channel — the
-  // default wherever a run ships a store; "Xue" is the container a run
+  // default wherever a run ships a store; "this platform" is the container a run
   // published before, or `?backend=xue`. A format name is instrument text
-  // — "Xue", "Zarr" — so it stays "Zarr" in every locale.
+  // — "this platform", "Zarr" — so it stays "Zarr" in every locale.
   formatZarr: "Zarr",
   preloadProgressAria: "Forecast data preload progress",
   statDataset: "Dataset",
@@ -1032,11 +1032,11 @@ export const en = {
   showcaseHours: "{count} h",
   showcaseCaseAria: "Open case {title}",
   showcaseListAria: "Showcase case list",
-  /** The section under the cases that links projects built on Xue's
+  /** The section under the cases that links projects built on this platform
    * format and viewer elsewhere. */
-  showcaseBuiltOn: "Built on Xue",
+  showcaseBuiltOn: "Related projects",
   showcaseHongSummary:
-    "Hong: GraphRiverCast daily global river discharge, depth and storage, 2000–2019, on Xue's stores and viewer. An independent project.",
+    "Hong: GraphRiverCast daily global river discharge, depth and storage, 2000–2019, on this platform stores and viewer. An independent project.",
 
   /** The tropical cyclone marks: the rail tile (its gloss and glyph — the
    * CJK locales use their one character for a typhoon, the others C for
@@ -1491,12 +1491,12 @@ export const en = {
    * deadline, and `metricsNoneLive` fills a day with nothing live yet.
    * `metricsFailed` carries an English diagnostic after the colon. */
   metricsMetaDescription:
-    "When each Xue forecast run went live, measured from the publish workflows: latency after the cycle time, missing cycles, and what was live at the ERCOT day-ahead close.",
+    "When each this platform forecast run went live, measured from the publish workflows: latency after the cycle time, missing cycles, and what was live at the ERCOT day-ahead close.",
   metricsHeading: "Run arrival",
   metricsEyebrow: "measured",
   metricsIntro:
     "When each forecast run went live on this site, read from the publish workflows' own records: the moment the live pointer was written, and how long after the model's cycle time that was.",
-  metricsNotSla: "These are measurements, not a service level: Xue makes no availability commitment.",
+  metricsNotSla: "These are measurements, not a service level: this platform makes no availability commitment.",
   metricsGenerated: "Built {time}, last {days} days",
   metricsLoading: "Reading metrics…",
   metricsEmpty:
@@ -1532,6 +1532,23 @@ export const en = {
   metricsSource: "Source",
   metricsCommonest: "Usually",
   metricsNoneLive: "none",
+  varOceanSst: "SEA",
+  varCurrent: "FLOW",
+  varZos: "HEIGHT",
+  varSss: "PSU",
+  varMld: "DEPTH",
+  glyphCurrent: "C",
+  glyphZos: "Z",
+  glyphSss: "S",
+  glyphMld: "M",
+  varLabelSst: "Sea surface temperature (thetao)",
+  varLabelCurrent: "Surface ocean current (uo / vo)",
+  varLabelZos: "Sea surface height above geoid (zos)",
+  varLabelSss: "Sea surface salinity (so)",
+  varLabelMld: "Ocean mixed layer depth (mlotst)",
+  sourceBarLabel: "Data source",
+  glyphSource: "D",
+  sourceBarCollapse: "Collapse data sources",
 } as const;
 
 /** Every key the UI can ask for. Each locale module is typed against this,

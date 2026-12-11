@@ -207,7 +207,7 @@ export const ja: Record<MessageKey, string> = {
   creditsGsm: "予報データ：気象庁 GSM 1.25°、GISC 東京（WMO）経由",
   creditsCmaGeps: "アンサンブル予報：中国気象局 GRAPES GEPS 0.25°、中央値と平均、WMO WIS2 経由",
   creditsCnmaps:
-    "中国の警報区域の境界：高徳地図（Amap）の境界、cnmaps-data（MIT）経由、xue が GCJ-02 から WGS84 に変換",
+    "中国の警報区域の境界：高徳地図（Amap）の境界、cnmaps-data（MIT）経由、 GCJ-02 から WGS84 に変換",
   creditsSwic:
     "中国の気象警報：気象台の CAP 警報、WMO 悪天情報センター（SWIC）経由。省級気象台の大半と一部の省は含まれない",
   creditsHkoWarnings: "香港の気象警報：香港天文台、DATA.GOV.HK 経由",
@@ -240,7 +240,7 @@ export const ja: Record<MessageKey, string> = {
   creditsTimezones:
     "ピン留めした地点と事例のタイムゾーン：© OpenStreetMap contributors、timezone-boundary-builder・tzf-dist・tzf-rs・tzf-wasm 経由（ODbL）",
   creditsDocs: "仕様、開発者向け資料、Rust API（英語）",
-  creditsCode: "ソースコード：ringsaturn/xue",
+  creditsCode: "",
   creditsLicences: "同梱ソフトウェアとデータのライセンス",
   caseTag: "事例",
   caseSummaryAria: "事例の概要",
@@ -628,9 +628,9 @@ export const ja: Record<MessageKey, string> = {
   showcaseHours: "{count} 時間",
   showcaseCaseAria: "事例 {title} を開く",
   showcaseListAria: "過去事例の一覧",
-  showcaseBuiltOn: "Xue を使ったプロジェクト",
+  showcaseBuiltOn: "Related projects",
   showcaseHongSummary:
-    "洪：GraphRiverCast による 2000〜2019 年の全球日別河川流量・水深・貯留量。Xue のデータ形式とビューアを使った独立プロジェクト。",
+    "洪：GraphRiverCast による 2000〜2019 年の全球日別河川流量・水深・貯留量。this platformデータ形式とビューアを使った独立プロジェクト。",
 
   tcTileTip: "熱帯低気圧",
   varTc: "進路",
@@ -919,12 +919,12 @@ export const ja: Record<MessageKey, string> = {
   compareCells:
     "各値はそのモデル自身の格子で地点に最も近いセルの値で、内挿はしていません。時刻はお使いのタイムゾーンで表示します。",
   metricsMetaDescription:
-    "Xue の各予報ランが公開された時刻の実測値。公開ワークフローの記録から、初期時刻からの遅延、欠けたサイクル、ERCOT 前日市場の締切時点で公開済みだったランを示します。",
+    "this platform各予報ランが公開された時刻の実測値。公開ワークフローの記録から、初期時刻からの遅延、欠けたサイクル、ERCOT 前日市場の締切時点で公開済みだったランを示します。",
   metricsHeading: "ランの到着",
   metricsEyebrow: "実測",
   metricsIntro:
     "各予報ランがこのサイトで公開された時刻を、公開ワークフロー自身の記録から読み取ったものです。最新ポインタが書き込まれた時刻と、それがモデルの初期時刻から何時間後だったかを示します。",
-  metricsNotSla: "これは実測値であり、サービス水準ではありません。Xue は可用性を保証しません。",
+  metricsNotSla: "これは実測値であり、サービス水準ではありません。this platform は可用性を保証しません。",
   metricsGenerated: "{time} 作成、直近 {days} 日",
   metricsLoading: "統計を読み込み中…",
   metricsEmpty:
@@ -984,4 +984,21 @@ export const ja: Record<MessageKey, string> = {
   creditsEfas: "河川流量：Copernicus EMS EFAS v5、ヨーロッパ 1′（事例のみ）",
   creditsEra5: "再解析：Copernicus C3S ERA5（ECMWF）、全球 0.25°、毎時、CC-BY-4.0（事例のみ）",
   creditsCams: "エアロゾル解析：Copernicus CAMS（ECMWF）、全球 0.4°、3 時間ごと、CC-BY-4.0（事例のみ）",
+  varOceanSst: "SEA",
+  varCurrent: "FLOW",
+  varZos: "HEIGHT",
+  varSss: "PSU",
+  varMld: "DEPTH",
+  glyphCurrent: "C",
+  glyphZos: "Z",
+  glyphSss: "S",
+  glyphMld: "M",
+  varLabelSst: "Sea surface temperature (thetao)",
+  varLabelCurrent: "Surface ocean current (uo / vo)",
+  varLabelZos: "Sea surface height above geoid (zos)",
+  varLabelSss: "Sea surface salinity (so)",
+  varLabelMld: "Ocean mixed layer depth (mlotst)",
+  sourceBarLabel: "データソース",
+  glyphSource: "源",
+  sourceBarCollapse: "データソースを閉じる",
 };

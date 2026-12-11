@@ -7,11 +7,11 @@ import type { VariableSession } from "../../app/session";
 import { sessionMaxMagnitude, sessionParticlePace } from "../../app/sessions";
 import type { ViewState } from "../../app/viewstate";
 import type { LambertDomain } from "../../data/domain";
-import { familyOf } from "../../data/levels";
+import { familyOf, isWaveVector } from "../../data/levels";
 import { type BundleMetadata, FORECAST_MODELS, type ForecastBundleId } from "../../data/manifest";
 import { FORECAST_ANCHOR_LAYER } from "../../map/basemap";
 import { isDark } from "../../ui/theme";
-import { WindParticleLayer } from "./particles";
+import { type ParticleStyle, WIND_PARTICLE_STYLE, WindParticleLayer } from "./particles";
 
 /** What this reads off the page, at call time. */
 export interface ParticlesDeps {
@@ -49,6 +49,24 @@ export interface WindState {
   gridSource: BundleMetadata | null;
 }
 
+const WAVE_PARTICLE_FADE = 0;
+const WAVE_PARTICLE_COUNT = 65536;
+const WAVE_PARTICLE_INK = [1, 1, 1, 0.8] as const;
+
+function isWaveSession(session: VariableSession | null): boolean {
+  const family = session?.identity?.family;
+  return family !== undefined && isWaveVector(family);
+}
+
+export function particleStyle(session: VariableSession): ParticleStyle {
+  if (!isWaveSession(session)) return WIND_PARTICLE_STYLE;
+  return {
+    fadeOpacity: WAVE_PARTICLE_FADE,
+    count: WAVE_PARTICLE_COUNT,
+    crest: true,
+  };
+}
+
 /** Where the viewer's particle-overlay choice is kept between visits, like
  * the theme, the locale and the playback rate. */
 export const PARTICLES_KEY = "xue-particles";
@@ -68,11 +86,16 @@ export function createParticles(deps: ParticlesDeps) {
     return isDark ? [1, 1, 1, 0.45] : [0.11, 0.1, 0.09, 0.4];
   }
 
+  function vectorInk(session: VariableSession | null): readonly [number, number, number, number] | null {
+    return isWaveSession(session) ? WAVE_PARTICLE_INK : particleInk();
+  }
+
   /** The particles' ink for what they run on: the setup's flow over its
    * scalar fill, the wind's own otherwise. */
   function refreshParticleInk(): void {
-    const flow = deps.page.activeSession && !deps.page.activeSession.vector ? deps.composite.flow : null;
-    deps.windState.layer?.setInk(flow ? flowInk(flow.id) : particleInk());
+    const session = deps.page.activeSession;
+    const flow = session && !session.vector ? deps.composite.flow : null;
+    deps.windState.layer?.setInk(flow ? flowInk(flow.id) : vectorInk(session));
   }
 
   /** The ink of the setup's flow particles over the stepped rate: a vapour
@@ -95,6 +118,7 @@ export function createParticles(deps: ParticlesDeps) {
     deps.windState.layer.setDomain(deps.modelDomain(session.metadata));
     deps.windState.layer.setMaxSpeed(sessionMaxMagnitude(session));
     deps.windState.layer.setPace(sessionParticlePace(session));
+    deps.windState.layer.setStyle(particleStyle(session));
     deps.windState.gridSource = session.metadata;
   }
 
@@ -166,6 +190,7 @@ export function createParticles(deps: ParticlesDeps) {
 
   return {
     particleInk,
+    vectorInk,
     refreshParticleInk,
     flowInk,
     setParticlesEnabled,

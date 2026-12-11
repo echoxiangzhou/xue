@@ -789,15 +789,16 @@ export function vectorPalette(session: VariableSession): Uint8Array {
   return buildWindFieldPalette(max);
 }
 
-const WAVE_PARTICLE_PACE = 3;
+const WAVE_PARTICLE_PACE = 0.6;
+const CURRENT_PARTICLE_PACE = 12;
 
 /** How fast the particles run over a vector session's field, relative to
  * the wind's pace, where the field is a speed: the wave vector's magnitude
- * is a height, and a metre of sea is made to travel like three metres a
- * second of wind — a three-metre sea like a fresh breeze, a storm sea past
- * the ramp's ceiling like a gale. */
+ * is a height, and a metre of sea is made to travel like 0.6 metres a
+ * second of wind, so its crests drift rather than stream. */
 export function sessionParticlePace(session: VariableSession): number {
   const family = session.identity?.family;
+  if (family === "current") return CURRENT_PARTICLE_PACE;
   return family !== undefined && isWaveVector(family) ? WAVE_PARTICLE_PACE : 1;
 }
 

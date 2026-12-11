@@ -400,18 +400,20 @@ describe("the ocean registry", () => {
     // Code 0 — land in the file, or a flat calm — is exactly the map.
     expect(at(0)[3]).toBe(0);
     expect(at(0.5)[3]).toBeGreaterThan(100);
-    // Blue at a metre, yellow at three, red past six, violet at the ceiling.
-    const [, , b1] = at(1);
+    // Blue at a metre, violet at three, crimson at six, tan at the ceiling.
+    const [r1, , b1] = at(1);
     expect(b1).toBeGreaterThan(150);
+    expect(b1).toBeGreaterThan(r1);
     const [r3, g3, b3] = at(3);
-    expect(r3).toBeGreaterThan(200);
-    expect(g3).toBeGreaterThan(180);
-    expect(b3).toBeLessThan(120);
-    const [r6, g6] = at(6);
-    expect(r6).toBeGreaterThan(200);
-    expect(g6).toBeLessThan(100);
-    const [rTop, , bTop, aTop] = at(WAVE_HEIGHT_CHART_MAX);
-    expect(bTop).toBeGreaterThan(rTop);
+    expect(b3).toBeGreaterThan(150);
+    expect(r3).toBeGreaterThan(g3);
+    const [r6, g6, b6] = at(6);
+    expect(r6).toBeGreaterThan(150);
+    expect(g6).toBeLessThan(80);
+    expect(b6).toBeLessThan(120);
+    const [rTop, gTop, bTop, aTop] = at(WAVE_HEIGHT_CHART_MAX);
+    expect(rTop).toBeGreaterThan(gTop);
+    expect(gTop).toBeGreaterThan(bTop);
     expect(aTop).toBe(255);
     // Past the ceiling the ramp holds its last colour; alpha never falls.
     expect(at(25.4)).toEqual(at(WAVE_HEIGHT_CHART_MAX));

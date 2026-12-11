@@ -2079,6 +2079,86 @@ SOURCES: dict[str, SourceSpec] = {
         series_file=True,
         cycle_hours=24,
     ),
+    # Copernicus Marine Service Global Ocean Physics Analysis and Forecast
+    # (GLOBAL_ANALYSISFORECAST_PHY_001_024): 1/12° global ocean surface fields
+    # hourly (thetao -> sst, uo/vo -> current, zos, so -> sss) plus daily mixed
+    # layer depth (mlotst -> mld) matched onto the hourly axis.
+    "cmemsphy": SourceSpec(
+        id="cmemsphy",
+        feed="cmems-phy",
+        manifest_model="CMEMS-PHY",
+        product="glo-phy-0083",
+        latest_filename="latest-cmemsphy.json",
+        steps=((240, 1),),
+        first_hour=0,
+        input_variable_ids=("sst", "uo", "vo", "zos", "sss", "mld"),
+        accumulated_precipitation=False,
+        bundle_scalar_ids=("sst", "zos", "sss", "mld"),
+        bundle_vector_ids=("current",),
+        core_bundle_ids=("sst",),
+        production_grid=(4320, 2041),
+        tile=(120, 120),
+        variant_factors=(2, 4),
+        fetch_concurrency=2,
+        series_file=True,
+        cycle_hours=24,
+    ),
+    # Copernicus Marine Service Global Ocean Waves Analysis and Forecast
+    # (GLOBAL_ANALYSISFORECAST_WAV_001_027): 1/12° global three-hourly wave
+    # spectra (combined wave height/direction/peak period, wind sea and primary
+    # swell partitions).
+    "cmemswav": SourceSpec(
+        id="cmemswav",
+        feed="cmems-wav",
+        manifest_model="CMEMS-WAV",
+        product="glo-wav-0083",
+        latest_filename="latest-cmemswav.json",
+        steps=((216, 3),),
+        first_hour=0,
+        input_variable_ids=(
+            "htsgw",
+            "dirpw",
+            "perpw",
+            "wvhgt",
+            "wvdir",
+            "wvper",
+            "swhgt",
+            "swdir",
+            "swper",
+        ),
+        accumulated_precipitation=False,
+        bundle_scalar_ids=("perpw", "wvper", "swper"),
+        bundle_vector_ids=("wave", "windwave", "swell"),
+        core_bundle_ids=("wave",),
+        production_grid=(4320, 2041),
+        tile=(120, 120),
+        variant_factors=(2, 4),
+        fetch_concurrency=2,
+        series_file=True,
+        cycle_hours=24,
+    ),
+    # WenHai E2E Global Ocean Forecast (1/12° daily out to 16 days):
+    # surface temperature, surface currents, sea surface height and salinity.
+    "wenhai": SourceSpec(
+        id="wenhai",
+        feed="wenhai-thredds",
+        manifest_model="WENHAI-E2E",
+        product="wenhai-e2e-0083",
+        latest_filename="latest-wenhai.json",
+        steps=((360, 24),),
+        first_hour=0,
+        input_variable_ids=("sst", "uo", "vo", "zos", "sss"),
+        accumulated_precipitation=False,
+        bundle_scalar_ids=("sst", "zos", "sss"),
+        bundle_vector_ids=("current",),
+        core_bundle_ids=("sst",),
+        production_grid=(4320, 2041),
+        tile=(120, 120),
+        variant_factors=(2, 4),
+        fetch_concurrency=4,
+        series_file=True,
+        cycle_hours=24,
+    ),
     # NCEP CFSv2 member 01, nine months of six-hourly output from the 00Z
     # and 12Z cycles, fetched as one series-major object per variable
     # (docs/contribution/sources.md, "cfs"). The horizon is a calendar, not

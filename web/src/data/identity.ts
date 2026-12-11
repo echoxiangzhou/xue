@@ -93,6 +93,11 @@ export type ChartFamily =
   | "cpofp"
   | "fzlvl"
   | "tmpsfc"
+  | "sst"
+  | "current"
+  | "zos"
+  | "sss"
+  | "mld"
   | "icec"
   | "icetk"
   | "htsgw"
@@ -364,6 +369,10 @@ export function identityForParameter(
     if (isOnSurfaceOf(parameter, "tmpsfc")) return scalar("tmpsfc", null);
   }
   if (isOnSurfaceOf(parameter, "icec")) return scalar("icec", null);
+  if (isOnSurfaceOf(parameter, "sst")) return scalar("sst", null);
+  if (isOnSurfaceOf(parameter, "zos")) return scalar("zos", null);
+  if (isOnSurfaceOf(parameter, "sss")) return scalar("sss", null);
+  if (isOnSurfaceOf(parameter, "mld")) return scalar("mld", null);
   if (isOnSurfaceOf(parameter, "icetk")) return scalar("icetk", null);
   if (isOnSurfaceOf(parameter, "htsgw")) return scalar("htsgw", null);
   if (isOnSurfaceOf(parameter, "perpw")) return scalar("perpw", null);
@@ -504,6 +513,7 @@ const VECTOR_PAIRS: readonly {
   { family: "wave", u: tripleOf("uwave"), v: tripleOf("vwave") },
   { family: "windwave", u: tripleOf("uwindwave"), v: tripleOf("vwindwave") },
   { family: "swell", u: tripleOf("uswell"), v: tripleOf("vswell") },
+  { family: "current", u: tripleOf("uo"), v: tripleOf("vo") },
 ];
 
 /**
@@ -526,7 +536,7 @@ export function identityForParameterPair(u: BundleParameter, v: BundleParameter)
       if (value === 100) return vector("wind100m", null);
       return null;
     }
-    if (pair.family === "wave" || pair.family === "windwave") {
+    if (pair.family === "wave" || pair.family === "windwave" || pair.family === "current") {
       return u.typeOfFirstFixedSurface === 1 ? vector(pair.family, null) : null;
     }
     if (pair.family === "swell") return isFirstSwell(u) ? vector("swell", null) : null;

@@ -210,7 +210,7 @@ export const ko: Record<MessageKey, string> = {
   creditsArpege: "예보 자료: Météo-France ARPEGE 0.25°, Licence Ouverte 2.0",
   creditsGsm: "예보 자료: 일본 기상청 GSM 1.25°, GISC 도쿄(WMO) 경유",
   creditsCmaGeps: "앙상블 예보: 중국기상국 GRAPES GEPS 0.25°, 중앙값과 평균, WMO WIS2 경유",
-  creditsCnmaps: "중국 특보 구역 경계: 가오더 지도(Amap) 경계, cnmaps-data(MIT) 경유, xue가 GCJ-02에서 WGS84로 변환",
+  creditsCnmaps: "중국 특보 구역 경계: 가오더 지도(Amap) 경계, cnmaps-data(MIT) 경유 GCJ-02에서 WGS84로 변환",
   creditsSwic:
     "중국 기상특보: 기상대의 CAP 특보, WMO 위험기상정보센터(SWIC) 경유. 성급 기상대 대부분과 일부 성은 포함되지 않음",
   creditsHkoWarnings: "홍콩 기상특보: 홍콩 천문대, DATA.GOV.HK 경유",
@@ -243,7 +243,7 @@ export const ko: Record<MessageKey, string> = {
   creditsTimezones:
     "고정한 지점과 사례의 시간대: © OpenStreetMap 기여자, timezone-boundary-builder·tzf-dist·tzf-rs·tzf-wasm 경유 (ODbL)",
   creditsDocs: "사양, 개발자 문서, Rust API(영어)",
-  creditsCode: "소스 코드: ringsaturn/xue",
+  creditsCode: "",
   creditsLicences: "포함된 소프트웨어와 데이터의 라이선스",
   caseTag: "사례",
   caseSummaryAria: "사례 요약",
@@ -631,9 +631,9 @@ export const ko: Record<MessageKey, string> = {
   showcaseHours: "{count} 시간",
   showcaseCaseAria: "사례 {title} 열기",
   showcaseListAria: "과거 사례 목록",
-  showcaseBuiltOn: "Xue 기반 프로젝트",
+  showcaseBuiltOn: "Related projects",
   showcaseHongSummary:
-    "홍: GraphRiverCast 2000–2019년 전 지구 일별 하천 유량·수심·저류량. Xue의 데이터 형식과 뷰어를 쓴 독립 프로젝트.",
+    "홍: GraphRiverCast 2000–2019년 전 지구 일별 하천 유량·수심·저류량. this platform 데이터 형식과 뷰어를 쓴 독립 프로젝트.",
 
   tcTileTip: "열대저기압",
   varTc: "경로",
@@ -923,12 +923,12 @@ export const ko: Record<MessageKey, string> = {
   compareCells:
     "각 값은 그 모델 자체 격자에서 지점에 가장 가까운 격자점의 값이며 보간하지 않습니다. 시각은 사용자의 시간대로 표시됩니다.",
   metricsMetaDescription:
-    "Xue의 각 예보 런이 게시된 시각의 실측값. 게시 워크플로 기록에서 초기 시각 이후의 지연, 누락된 사이클, ERCOT 전일 시장 마감 시점에 게시되어 있던 런을 보여 줍니다.",
+    "this platform 각 예보 런이 게시된 시각의 실측값. 게시 워크플로 기록에서 초기 시각 이후의 지연, 누락된 사이클, ERCOT 전일 시장 마감 시점에 게시되어 있던 런을 보여 줍니다.",
   metricsHeading: "런 도착",
   metricsEyebrow: "실측",
   metricsIntro:
     "각 예보 런이 이 사이트에 게시된 시각을 게시 워크플로 자체 기록에서 읽었습니다. 최신 포인터가 기록된 순간과, 그것이 모델 초기 시각으로부터 얼마나 뒤였는지를 보여 줍니다.",
-  metricsNotSla: "이 값은 실측이며 서비스 수준이 아닙니다. Xue는 가용성을 약속하지 않습니다.",
+  metricsNotSla: "이 값은 실측이며 서비스 수준이 아닙니다. this platform는 가용성을 약속하지 않습니다.",
   metricsGenerated: "{time} 생성, 최근 {days}일",
   metricsLoading: "통계를 읽는 중…",
   metricsEmpty: "아직 통계가 없습니다. 통계는 게시 워크플로에서 6시간마다 만들어집니다. 다음 생성 후 다시 확인하세요.",
@@ -987,4 +987,21 @@ export const ko: Record<MessageKey, string> = {
   creditsEfas: "하천 유량: Copernicus EMS EFAS v5, 유럽 1′; 사례 전용",
   creditsEra5: "재분석: Copernicus C3S ERA5(ECMWF), 전 지구 0.25°, 매시, CC-BY-4.0; 사례 전용",
   creditsCams: "에어로졸 분석: Copernicus CAMS(ECMWF), 전 지구 0.4°, 3시간 간격, CC-BY-4.0; 사례 전용",
+  varOceanSst: "SEA",
+  varCurrent: "FLOW",
+  varZos: "HEIGHT",
+  varSss: "PSU",
+  varMld: "DEPTH",
+  glyphCurrent: "C",
+  glyphZos: "Z",
+  glyphSss: "S",
+  glyphMld: "M",
+  varLabelSst: "Sea surface temperature (thetao)",
+  varLabelCurrent: "Surface ocean current (uo / vo)",
+  varLabelZos: "Sea surface height above geoid (zos)",
+  varLabelSss: "Sea surface salinity (so)",
+  varLabelMld: "Ocean mixed layer depth (mlotst)",
+  sourceBarLabel: "데이터 소스",
+  glyphSource: "출",
+  sourceBarCollapse: "데이터 소스 접기",
 };

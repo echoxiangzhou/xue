@@ -210,6 +210,27 @@ const MODEL_CHARTS: { [Id in RegistrySourceId]: ModelChart } & { [Id in ShellVie
   cmageps: {
     railCore: ["tmp2m", "prate", "apcp24gt1", "gust", "tcdc"],
   },
+  // Copernicus Marine Global Ocean Physics Analysis and Forecast (1/12°):
+  // hourly sea surface temperature, surface currents with particle animation,
+  // sea surface height, sea surface salinity and mixed layer depth.
+  cmemsphy: {
+    defaultVariable: "sst",
+    railCore: ["sst", "current", "zos", "sss", "mld"],
+  },
+  // Copernicus Marine Global Ocean Waves Analysis and Forecast (1/12°):
+  // three-hourly significant wave height & direction (with particles),
+  // peak period, wind sea and primary swell partitions.
+  cmemswav: {
+    defaultVariable: "wave",
+    railCore: ["wave", "perpw", "windwave", "swell"],
+  },
+  // WenHai E2E Global Ocean Forecast (1/12°):
+  // 16-day daily sea surface temperature, surface currents with particles,
+  // sea surface height and sea surface salinity.
+  wenhai: {
+    defaultVariable: "sst",
+    railCore: ["sst", "current", "zos", "sss"],
+  },
   // Recast WOOF: a WRF-ARW nest run at 500 m over Mount Fuji, hourly from
   // the first forecast hour (no analysis frame, as CFSv2 starts at F6).
   // Not a live feed: the run is a fixed archive published as showcase
@@ -745,6 +766,10 @@ export type KnownBundleId =
   | "ptypeec"
   | "aurora"
   | "cloud3d"
+  | "sst"
+  | "zos"
+  | "sss"
+  | "mld"
   | SurfaceDiagnosticId
   | OceanId
   | SoilId
@@ -912,6 +937,10 @@ export const KNOWN_BUNDLE_IDS: readonly KnownBundleId[] = [
   "ptypeec",
   "aurora",
   "cloud3d",
+  "sst",
+  "zos",
+  "sss",
+  "mld",
   ...SURFACE_DIAGNOSTIC_IDS,
   ...OCEAN_IDS,
   ...SOIL_IDS,
@@ -938,6 +967,7 @@ export const KNOWN_BUNDLE_IDS: readonly KnownBundleId[] = [
   "wave",
   "windwave",
   "swell",
+  "current",
 ];
 /** The registry's bundles of one kind, as id → members. */
 function bundlesOfKind(kind: string): Record<string, readonly string[]> {

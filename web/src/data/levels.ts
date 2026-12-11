@@ -1016,6 +1016,7 @@ const APPARENT_CHART_RANGE: readonly [number, number] = [-50, 50];
  * height's own chart ceiling. Keyed by the pair the field *is*; a surface
  * with no registered ceiling takes the 10 m one. */
 export function vectorMaxMagnitude(family: ChartFamily, level: number | null): number {
+  if (family === "current") return 2;
   if (family === "qflux") return 50;
   if (isWaveVector(family)) return WAVE_HEIGHT_CHART_MAX;
   // The 100 m pair is a wind at hub height: the 10 m ramp's own ceiling, so
@@ -1166,7 +1167,14 @@ export function niceStep(span: number): number {
  * codebook. */
 export function isobaricLegend(identity: VariableIdentity): string[] | null {
   const { family, level, vector } = identity;
-  if (vector) return rangeLegend([0, vectorMaxMagnitude(family, level)], isWaveVector(family) ? 2 : 10);
+  if (vector) {
+    const step = family === "current" ? 0.4 : isWaveVector(family) ? 2 : 10;
+    return rangeLegend([0, vectorMaxMagnitude(family, level)], step);
+  }
+  if (family === "sst") return rangeLegend([-2, 34], 6);
+  if (family === "zos") return rangeLegend([-1.5, 1.5], 0.5);
+  if (family === "sss") return rangeLegend([28, 40], 2);
+  if (family === "mld") return rangeLegend([0, 300], 50);
   if (family === "pop") return rangeLegend([0, 100], 20);
   if (family === "hgtsd") return rangeLegend([0, spreadChartMax(level)], level === null ? 2 : 30);
   if (family === "tmpsd") return rangeLegend([0, TEMPERATURE_SPREAD_CHART_MAX], 1);

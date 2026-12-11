@@ -365,6 +365,69 @@
         }
       ]
     },
+    "cmemsphy": {
+      "title": "Copernicus Marine Global Ocean Physics 1/12°",
+      "description": "Global Ocean Physics Analysis and Forecast (GLOBAL_ANALYSISFORECAST_PHY_001_024) on a 1/12° (~9 km) regular grid: hourly sea surface temperature, surface ocean current vectors, sea surface height, sea surface salinity and mixed layer depth. Source: E.U. Copernicus Marine Service Information (CC BY 4.0).",
+      "license": "CC-BY-4.0",
+      "providers": [
+        {
+          "name": "Copernicus Marine Service",
+          "description": "Global Ocean Physics Analysis and Forecast (GLOBAL_ANALYSISFORECAST_PHY_001_024).",
+          "roles": [
+            "producer",
+            "licensor"
+          ],
+          "url": "https://data.marine.copernicus.eu/product/GLOBAL_ANALYSISFORECAST_PHY_001_024/services"
+        }
+      ],
+      "links": [
+        {
+          "rel": "license",
+          "href": "https://creativecommons.org/licenses/by/4.0/",
+          "type": "text/html",
+          "title": "Creative Commons Attribution 4.0 International"
+        }
+      ]
+    },
+    "cmemswav": {
+      "title": "Copernicus Marine Global Ocean Waves 1/12°",
+      "description": "Global Ocean Waves Analysis and Forecast (GLOBAL_ANALYSISFORECAST_WAV_001_027) on a 1/12° (~9 km) regular grid: three-hourly significant wave height and direction (combined sea, wind waves and primary swell) with peak and partition wave periods. Source: E.U. Copernicus Marine Service Information (CC BY 4.0).",
+      "license": "CC-BY-4.0",
+      "providers": [
+        {
+          "name": "Copernicus Marine Service",
+          "description": "Global Ocean Waves Analysis and Forecast (GLOBAL_ANALYSISFORECAST_WAV_001_027).",
+          "roles": [
+            "producer",
+            "licensor"
+          ],
+          "url": "https://data.marine.copernicus.eu/product/GLOBAL_ANALYSISFORECAST_WAV_001_027/services"
+        }
+      ],
+      "links": [
+        {
+          "rel": "license",
+          "href": "https://creativecommons.org/licenses/by/4.0/",
+          "type": "text/html",
+          "title": "Creative Commons Attribution 4.0 International"
+        }
+      ]
+    },
+    "wenhai": {
+      "title": "WenHai E2E Global Ocean Forecast 1/12°",
+      "description": "WenHai E2E global ocean physics forecast on a 1/12° (~9 km) regular grid: daily sea surface temperature, surface ocean current vectors, sea surface height and sea surface salinity out to 15 days (16 daily frames).",
+      "license": "proprietary",
+      "providers": [
+        {
+          "name": "WenHai E2E",
+          "description": "Global Ocean Physics End-to-End AI Forecast.",
+          "roles": [
+            "producer"
+          ]
+        }
+      ],
+      "links": []
+    },
     "silam": {
       "title": "FMI SILAM global air quality 0.2°",
       "description": "The Finnish Meteorological Institute's SILAM v6.1 global atmospheric composition and air quality forecast on its 0.2° regular grid: the surface PM2.5 and PM10 concentrations of every aerosol the model carries, each the mean over the hour ending at its time, hourly from 1 to 72 hours and three-hourly to 120. One cycle a day (00Z); only the newest is kept. Obtained from FMI's open data on AWS (fmi-opendata-silam-surface-netcdf). Source: Finnish Meteorological Institute, SILAM, licensed under CC BY 4.0.",

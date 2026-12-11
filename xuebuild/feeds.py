@@ -24,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
-from . import aurora, cmadust, cmageps, cwaradar, fetch, hkonowcast, silam
+from . import aurora, cmadust, cmageps, cmemsphy, cmemswav, cwaradar, fetch, hkonowcast, silam, wenhai
 from .errors import DownloadError
 from .idx import ByteRange
 from .model import GfsRun
@@ -388,6 +388,48 @@ class CmaDust(Feed):
         )
 
 
+class CmemsPhy(Feed):
+    """Copernicus Marine Service Global Ocean Physics (:mod:`xuebuild.cmemsphy`)."""
+
+    def is_complete(
+        self, spec: SourceSpec, run: GfsRun, hours: int, exists: Exists, *, now: datetime | None = None
+    ) -> bool:
+        return cmemsphy.run_is_complete(spec, run, hours)
+
+    def fetch_run(
+        self, spec: SourceSpec, run: GfsRun, hours: int, raw_root: Path, *, force: bool, input_ids: InputIds, bbox: BBox
+    ) -> list[Path]:
+        return cmemsphy.fetch_run(spec, run, hours, raw_root, force=force, input_ids=input_ids)
+
+
+class CmemsWav(Feed):
+    """Copernicus Marine Service Global Ocean Waves (:mod:`xuebuild.cmemswav`)."""
+
+    def is_complete(
+        self, spec: SourceSpec, run: GfsRun, hours: int, exists: Exists, *, now: datetime | None = None
+    ) -> bool:
+        return cmemswav.run_is_complete(spec, run, hours)
+
+    def fetch_run(
+        self, spec: SourceSpec, run: GfsRun, hours: int, raw_root: Path, *, force: bool, input_ids: InputIds, bbox: BBox
+    ) -> list[Path]:
+        return cmemswav.fetch_run(spec, run, hours, raw_root, force=force, input_ids=input_ids)
+
+
+class WenHai(Feed):
+    """WenHai E2E Global Ocean Forecast on internal THREDDS (:mod:`xuebuild.wenhai`)."""
+
+    def is_complete(
+        self, spec: SourceSpec, run: GfsRun, hours: int, exists: Exists, *, now: datetime | None = None
+    ) -> bool:
+        return wenhai.run_is_complete(spec, run, hours)
+
+    def fetch_run(
+        self, spec: SourceSpec, run: GfsRun, hours: int, raw_root: Path, *, force: bool, input_ids: InputIds, bbox: BBox
+    ) -> list[Path]:
+        return wenhai.fetch_run(spec, run, hours, raw_root, force=force, input_ids=input_ids)
+
+
 class FmiSilam(Feed):
     """FMI's SILAM surface fields on AWS open data (:mod:`xuebuild.silam`)."""
 
@@ -604,6 +646,9 @@ FEEDS: dict[str, Fetcher] = {
     "open-meteo": OpenMeteo(),
     "cmadust": CmaDust(),
     "fmi-silam": FmiSilam(),
+    "cmems-phy": CmemsPhy(),
+    "cmems-wav": CmemsWav(),
+    "wenhai-thredds": WenHai(),
     "jma-nowcast": JmaNowcast(),
     "cma-archive": CmaArchive(),
     "ovation": Ovation(),

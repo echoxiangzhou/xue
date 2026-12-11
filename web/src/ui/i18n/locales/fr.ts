@@ -212,13 +212,13 @@ export const fr: Record<MessageKey, string> = {
   creditsGsm: "Données de prévision : Agence météorologique du Japon GSM 1,25°, via le GISC de Tokyo (OMM)",
   creditsCmaGeps: "Prévision d'ensemble : CMA GRAPES GEPS 0,25°, médiane et moyenne, via WMO WIS2",
   creditsCnmaps:
-    "Limites des zones d'alerte en Chine : contours Amap via cnmaps-data (MIT), convertis de GCJ-02 en WGS84 par xue",
+    "Limites des zones d'alerte en Chine : contours Amap via cnmaps-data (MIT), convertis de GCJ-02 en WGS84",
   creditsSwic:
     "Alertes météo en Chine : alertes CAP des observatoires de la CMA via le Severe Weather Information Centre de l'OMM, sans la plupart des observatoires provinciaux ni certaines provinces",
   creditsHkoWarnings: "Alertes météo à Hong Kong : Hong Kong Observatory via DATA.GOV.HK",
   creditsCwaWarnings: "Alertes météo à Taïwan : alertes CAP de la Central Weather Administration, OGDL-Taiwan 1.0",
   creditsMoiTowns:
-    "Limites des zones d'alerte à Taïwan : limites des cantons du ministère de l'Intérieur (NLSC), OGDL-Taiwan 1.0, comtés fusionnés et tuilés par xue",
+    "Limites des zones d'alerte à Taïwan : limites des cantons du ministère de l'Intérieur (NLSC), OGDL-Taiwan 1.0, comtés fusionnés et tuilés",
   creditsSilam: "Prévision de la qualité de l’air : FMI SILAM v6.1 global 0,2°, CC BY 4.0",
   creditsCfs: "Prévision saisonnière : CFSv2, 9 mois, toutes les 6 heures",
   creditsEcmwf: "Contient des données ECMWF modifiées, CC BY 4.0",
@@ -245,7 +245,7 @@ export const fr: Record<MessageKey, string> = {
   creditsTimezones:
     "Fuseaux horaires des points épinglés et des cas : © contributeurs d'OpenStreetMap via timezone-boundary-builder, tzf-dist, tzf-rs et tzf-wasm (ODbL)",
   creditsDocs: "Spécifications, notes de développement et API Rust (en anglais)",
-  creditsCode: "Code source : ringsaturn/xue",
+  creditsCode: "",
   creditsLicences: "Licences des logiciels et données inclus",
   caseTag: "Cas",
   caseSummaryAria: "Résumé du cas",
@@ -635,9 +635,9 @@ export const fr: Record<MessageKey, string> = {
   showcaseHours: "{count} h",
   showcaseCaseAria: "Ouvrir le cas {title}",
   showcaseListAria: "Liste des cas d'étude",
-  showcaseBuiltOn: "Construit sur Xue",
+  showcaseBuiltOn: "Related projects",
   showcaseHongSummary:
-    "Hong : débits, profondeurs et stocks quotidiens des fleuves du globe 2000–2019 par GraphRiverCast, avec le format et le visualiseur de Xue. Un projet indépendant.",
+    "Hong : débits, profondeurs et stocks quotidiens des fleuves du globe 2000–2019 par GraphRiverCast, avec le format et le visualiseur. Un projet indépendant.",
 
   tcTileTip: "Cyclones tropicaux",
   varTc: "TRAJET",
@@ -935,12 +935,12 @@ export const fr: Record<MessageKey, string> = {
   compareCells:
     "Chaque valeur est la maille du modèle la plus proche du point, jamais une interpolation ; les heures sont dans votre fuseau.",
   metricsMetaDescription:
-    "Quand chaque run de prévision de Xue a été mis en ligne, mesuré depuis les workflows de publication : latence après l'heure de réseau, réseaux manquants et ce qui était en ligne à la clôture day-ahead de l'ERCOT.",
+    "Quand chaque run de prévision a été mis en ligne, mesuré depuis les workflows de publication : latence après l'heure de réseau, réseaux manquants et ce qui était en ligne à la clôture day-ahead de l'ERCOT.",
   metricsHeading: "Arrivée des runs",
   metricsEyebrow: "mesuré",
   metricsIntro:
     "Quand chaque run de prévision a été mis en ligne sur ce site, d'après les propres enregistrements des workflows de publication : l'instant où le pointeur en direct a été écrit, et combien de temps après l'heure de réseau du modèle.",
-  metricsNotSla: "Ce sont des mesures, pas un niveau de service : Xue ne s'engage sur aucune disponibilité.",
+  metricsNotSla: "Ce sont des mesures, pas un niveau de service : this platform ne s'engage sur aucune disponibilité.",
   metricsGenerated: "Généré le {time}, {days} derniers jours",
   metricsLoading: "Lecture des métriques…",
   metricsEmpty:
@@ -1001,4 +1001,21 @@ export const fr: Record<MessageKey, string> = {
   creditsEfas: "Débit des cours d'eau : Copernicus EMS EFAS v5, Europe 1′ ; cas uniquement",
   creditsEra5: "Réanalyse : Copernicus C3S ERA5 (ECMWF), monde 0,25°, horaire, CC-BY-4.0 ; cas uniquement",
   creditsCams: "Analyse des aérosols : Copernicus CAMS (ECMWF), monde 0,4°, trihoraire, CC-BY-4.0 ; cas uniquement",
+  varOceanSst: "SEA",
+  varCurrent: "FLOW",
+  varZos: "HEIGHT",
+  varSss: "PSU",
+  varMld: "DEPTH",
+  glyphCurrent: "C",
+  glyphZos: "Z",
+  glyphSss: "S",
+  glyphMld: "M",
+  varLabelSst: "Sea surface temperature (thetao)",
+  varLabelCurrent: "Surface ocean current (uo / vo)",
+  varLabelZos: "Sea surface height above geoid (zos)",
+  varLabelSss: "Sea surface salinity (so)",
+  varLabelMld: "Ocean mixed layer depth (mlotst)",
+  sourceBarLabel: "Source de données",
+  glyphSource: "D",
+  sourceBarCollapse: "Replier les sources de données",
 };

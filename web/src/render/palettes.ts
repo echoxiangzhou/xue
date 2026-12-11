@@ -686,24 +686,21 @@ const ICE_THICKNESS_STOPS: Stop[] = [
   [ICE_THICKNESS_CHART_MAX, 90, 20, 110, 255],
 ];
 
-// Significant wave height in metres: a calm sea under half a metre is
-// nearly the map (and land, 0 in the file, is exactly the map), then the
-// ramp climbs the way a marine chart's does — blue through teal and green
-// to yellow at 3 m, orange and red through 5 and 6, and the violet of a
-// storm sea at the 10 m ceiling.
 const WAVE_HEIGHT_STOPS: Stop[] = [
-  [0, 20, 60, 100, 0],
-  [0.25, 60, 130, 185, 120],
-  [0.5, 70, 160, 200, 160],
-  [1, 80, 195, 195, 195],
-  [1.5, 110, 210, 150, 215],
-  [2, 170, 220, 110, 230],
-  [3, 240, 215, 80, 240],
-  [4, 250, 165, 60, 245],
-  [5, 245, 110, 55, 250],
-  [6, 225, 60, 70, 255],
-  [8, 170, 40, 120, 255],
-  [WAVE_HEIGHT_CHART_MAX, 110, 30, 130, 255],
+  [0, 150, 210, 225, 0],
+  [0.25, 150, 210, 225, 220],
+  [0.5, 105, 185, 215, 245],
+  [1, 70, 135, 205, 250],
+  [1.5, 60, 95, 200, 255],
+  [2, 68, 74, 198, 255],
+  [2.5, 95, 64, 204, 255],
+  [3, 135, 64, 204, 255],
+  [4, 182, 70, 192, 255],
+  [5, 198, 64, 138, 255],
+  [6, 186, 50, 90, 255],
+  [7, 162, 40, 68, 255],
+  [8.5, 184, 84, 74, 255],
+  [WAVE_HEIGHT_CHART_MAX, 214, 150, 96, 255],
 ];
 
 // Primary wave period in seconds, cool for a short wind sea and warm for a
@@ -1092,6 +1089,58 @@ export function buildVapourFluxPalette(maxMagnitude: number): Uint8Array {
   return buildMagnitudePalette(VAPOUR_FLUX_STOPS, maxMagnitude);
 }
 
+// Ocean physics palettes for CMEMS GLOBAL_ANALYSISFORECAST_PHY_001_024.
+// Land cells arrive at the bottom of each linear codebook and stay transparent.
+const OCEAN_SST_STOPS: Stop[] = [
+  [-3, 32, 46, 132, 0],
+  [-2.6, 32, 46, 132, 0],
+  [-2.2, 32, 46, 132, 255],
+  [-2, 32, 46, 132, 255],
+  [4, 42, 108, 198, 255],
+  [10, 52, 174, 212, 255],
+  [16, 84, 206, 148, 255],
+  [22, 224, 218, 86, 255],
+  [28, 240, 128, 48, 255],
+  [34, 178, 24, 48, 255],
+];
+
+const OCEAN_ZOS_STOPS: Stop[] = [
+  [-2.5, 24, 52, 142, 0],
+  [-2.35, 24, 52, 142, 0],
+  [-2.2, 24, 52, 142, 255],
+  [-1.5, 24, 52, 142, 255],
+  [-0.75, 58, 132, 208, 255],
+  [-0.25, 148, 204, 232, 255],
+  [0, 236, 240, 242, 255],
+  [0.25, 246, 194, 138, 255],
+  [0.75, 228, 106, 62, 255],
+  [1.5, 152, 22, 38, 255],
+];
+
+const OCEAN_SSS_STOPS: Stop[] = [
+  [0, 34, 86, 148, 0],
+  [0.2, 34, 86, 148, 0],
+  [0.4, 34, 86, 148, 255],
+  [28, 34, 86, 148, 255],
+  [31, 48, 148, 168, 255],
+  [33.5, 92, 194, 152, 255],
+  [35, 184, 218, 118, 255],
+  [36.5, 242, 186, 86, 255],
+  [38, 230, 112, 62, 255],
+  [40, 158, 36, 68, 255],
+];
+
+const OCEAN_MLD_STOPS: Stop[] = [
+  [0, 236, 246, 252, 0],
+  [2, 236, 246, 252, 0],
+  [4, 236, 246, 252, 255],
+  [20, 172, 222, 238, 255],
+  [50, 96, 184, 218, 255],
+  [100, 48, 134, 196, 255],
+  [180, 36, 84, 162, 255],
+  [300, 28, 36, 104, 255],
+];
+
 /** The wave vector's magnitude palette: its magnitude is the significant
  * wave height, so the ramp is the height's own — land, (0, 0) in the pair,
  * is the map, and a storm sea saturates at the chart ceiling. */
@@ -1175,6 +1224,10 @@ function stopsFor(variable: BundleVariable, identity: VariableIdentity | null): 
   // The skin temperature is a temperature: the 2 m ramp, so the sea
   // surface reads in the same colours as the air over it.
   if (family === "tmpsfc") return TEMPERATURE_STOPS;
+  if (family === "sst") return OCEAN_SST_STOPS;
+  if (family === "zos") return OCEAN_ZOS_STOPS;
+  if (family === "sss") return OCEAN_SSS_STOPS;
+  if (family === "mld") return OCEAN_MLD_STOPS;
   if (family === "icec") return ICE_COVER_STOPS;
   if (family === "icetk") return ICE_THICKNESS_STOPS;
   if (isWaveHeight(family)) return WAVE_HEIGHT_STOPS;

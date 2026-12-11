@@ -20,7 +20,7 @@
 
 import type { Locale } from "../ui/i18n/i18n";
 import { LOCALES, locale, localeHtmlLang, localeOgLocale } from "../ui/i18n/i18n";
-import { SITE_NAME, SITE_ORIGIN } from "./site";
+import { SITE_ORIGIN } from "./site";
 import { localizedPath } from "./sitepaths";
 
 interface PageMeta {
@@ -112,7 +112,7 @@ export function applyPageMeta(meta: PageMeta, lang: Locale = locale): void {
   }
 
   if (meta.title !== undefined) {
-    const title = `${meta.title} · ${SITE_NAME}`;
+    const title = meta.title;
     document.title = title;
     setMetaContent('meta[property="og:title"], meta[name="twitter:title"]', title);
   }

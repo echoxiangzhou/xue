@@ -113,7 +113,7 @@ export function absolutizeLinks(markdown: string, repoPath: string): string {
 
 export function renderLlmsFull(docs: readonly DocSource[]): string {
   const header = [
-    "# Xue — full documentation",
+    "# Weather — documentation",
     "",
     `> Concatenated from the repository (${REPO_URL}) at build time: the README, the`,
     "> per-source notes, the normative format and Zarr store specifications, the",
