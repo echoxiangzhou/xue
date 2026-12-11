@@ -361,7 +361,7 @@ fn a_bundle_a_shared_store_does_not_hold_is_502_upstream_failed() {
         .expect("xue_bundles")
         .remove("prate");
     put_json(&mut objects, &key, &group);
-    // A crc of its own, so the isolate cache cannot answer with the whole group.
+    // A crc of its own, so the process cache cannot answer with the whole group.
     let manifest_key = format!("{RUN}/manifest.json");
     let mut manifest: Value = serde_json::from_slice(&objects[&manifest_key]).expect("manifest");
     for entry in manifest["bundles"].as_array_mut().expect("bundles") {
@@ -552,6 +552,151 @@ fn unknown_names_are_404_with_their_own_codes() {
     );
 }
 
+/// A source that is not a source id is refused before any object is read:
+/// decoded, `%3F` would cut the path's suffix off and `%2F` add a segment,
+/// so one request could name any object in the bucket.
+#[test]
+fn a_source_that_is_not_an_id_reads_nothing() {
+    let mut objects = bucket();
+    // What the cut-off path would name were the source spliced in.
+    put_json(&mut objects, "latest.json?", &json!({}));
+    let data = Data::in_memory(objects);
+    for source in [
+        "latest.json%3F",
+        "gfs%2F..%2Flatest.json%3F",
+        "gfs%2Fcollection.json%23",
+        "..",
+        "gfs.2026081506",
+        "g%20fs",
+        "%00",
+    ] {
+        let error = err(&data, &format!("source={source}&lat=35&lon=140"));
+        assert_eq!(
+            (error.status, error.code.as_str()),
+            (400, "invalid_parameter"),
+            "{source}"
+        );
+        let error = cell_err(&data, &format!("source={source}&run={RUN}&row=1&column=1"));
+        assert_eq!(
+            (error.status, error.code.as_str()),
+            (400, "invalid_parameter"),
+            "{source}"
+        );
+    }
+    let error = block_on(read_source(&data, "latest.json%3F")).expect_err("not an id");
+    assert_eq!(
+        (error.status, error.code.as_str()),
+        (400, "invalid_parameter")
+    );
+    assert!(data.reads().is_empty(), "{:?}", data.reads());
+
+    // A well-formed id the bucket has no Collection for is still unknown.
+    let error = err(&data, "source=nowhere-else_2&lat=35&lon=140");
+    assert_eq!((error.status, error.code.as_str()), (404, "unknown_source"));
+}
+
+/// A pinned run must be one of the named source's: its answer is cached for
+/// a day under that source's name.
+#[test]
+fn a_run_of_another_source_is_400() {
+    let data = Data::in_memory(bucket());
+    for (source, run) in [
+        ("ecmwf", RUN),
+        ("gf", RUN),
+        ("gfsx", RUN),
+        ("gfs", "ecmwf.2026081506"),
+        ("gfs", "gfsx.2026081506"),
+        ("mrms", "gfs.2026081506/1455"),
+    ] {
+        let error = err(&data, &format!("source={source}&run={run}&lat=35&lon=140"));
+        assert_eq!(
+            (error.status, error.code.as_str()),
+            (400, "invalid_parameter"),
+            "{source} {run}"
+        );
+        let error = cell_err(&data, &format!("source={source}&run={run}&row=1&column=1"));
+        assert_eq!(
+            (error.status, error.code.as_str()),
+            (400, "invalid_parameter"),
+            "{source} {run}"
+        );
+    }
+    assert!(data.reads().is_empty(), "{:?}", data.reads());
+    // The run's own source still reads it, in each spelling.
+    ok(
+        &data,
+        &format!("source=gfs&run={RUN}&lat={LAT}&lon={LON}&variables=tmp2m"),
+    );
+}
+
+#[test]
+fn a_repeated_variable_is_read_once_and_echoed_once() {
+    let data_once = Data::in_memory(bucket());
+    let once = ok(
+        &data_once,
+        &format!("source=gfs&run={RUN}&lat={LAT}&lon={LON}&variables=wind10m,tmp2m"),
+    );
+    let data_twice = Data::in_memory(bucket());
+    let twice = ok(
+        &data_twice,
+        &format!(
+            "source=gfs&run={RUN}&lat={LAT}&lon={LON}&variables=wind10m,tmp2m,wind10m&variables=tmp2m"
+        ),
+    );
+    assert_eq!(twice["request"]["variables"], json!(["wind10m", "tmp2m"]));
+    assert_eq!(twice, once);
+    // Chunk reads are never cached, so they count what each request read.
+    let chunks = chunk_reads(&data_once, "tmp2m.series.zarr");
+    assert!(chunks > 0);
+    assert_eq!(chunk_reads(&data_twice, "tmp2m.series.zarr"), chunks);
+}
+
+#[test]
+fn more_distinct_variables_than_the_cap_are_400_before_any_store_read() {
+    let data = Data::in_memory(bucket());
+    let cap = crate::point::MAX_VARIABLES;
+    let many: Vec<String> = (0..=cap).map(|index| format!("v{index}")).collect();
+    let error = err(
+        &data,
+        &format!(
+            "source=gfs&run={RUN}&lat={LAT}&lon={LON}&variables={}",
+            many.join(",")
+        ),
+    );
+    assert_eq!(
+        (error.status, error.code.as_str()),
+        (400, "invalid_parameter")
+    );
+    assert_eq!(error.detail, Some(json!({ "maxVariables": cap })));
+    assert!(
+        data.reads()
+            .iter()
+            .all(|(path, _)| path == &format!("{RUN}/manifest.json")),
+        "{:?}",
+        data.reads()
+    );
+
+    // Repeats do not count against it.
+    let repeated = vec!["tmp2m"; cap * 4].join(",");
+    let body = ok(
+        &data,
+        &format!("source=gfs&run={RUN}&lat={LAT}&lon={LON}&variables={repeated}"),
+    );
+    assert_eq!(body["request"]["variables"], json!(["tmp2m"]));
+
+    // Up to the cap, an unknown bundle is refused before any store is read.
+    let data = Data::in_memory(bucket());
+    let error = err(
+        &data,
+        &format!("source=gfs&run={RUN}&lat={LAT}&lon={LON}&variables=tmp2m,snow"),
+    );
+    assert_eq!(
+        (error.status, error.code.as_str()),
+        (404, "unknown_variable")
+    );
+    assert_eq!(data.reads().len(), 1, "{:?}", data.reads());
+}
+
 #[test]
 fn a_broken_store_is_502_upstream_failed() {
     let mut objects = bucket();
@@ -559,7 +704,7 @@ fn a_broken_store_is_502_upstream_failed() {
         format!("{RUN}/tmp2m.series.zarr/zarr.json"),
         b"{not json".to_vec(),
     );
-    // A crc no other test uses, so the isolate cache cannot answer for the
+    // A crc no other test uses, so the process cache cannot answer for the
     // broken document with the good one.
     let key = format!("{RUN}/manifest.json");
     let mut manifest: Value = serde_json::from_slice(&objects[&key]).expect("manifest");
@@ -847,7 +992,7 @@ fn bundles_on_different_axes_share_the_union_axis() {
     let mut group: Value = serde_json::from_slice(&objects[&key]).expect("group");
     group["attributes"]["xue"]["time"]["firstFrameOffset"] = json!(1);
     put_json(&mut objects, &key, &group);
-    // A crc of its own, so the isolate cache cannot answer with the old group.
+    // A crc of its own, so the process cache cannot answer with the old group.
     let manifest_key = format!("{RUN}/manifest.json");
     let mut manifest: Value = serde_json::from_slice(&objects[&manifest_key]).expect("manifest");
     for entry in manifest["bundles"].as_array_mut().expect("bundles") {
@@ -952,7 +1097,7 @@ fn a_uint16_array_under_an_8_bit_codebook_is_502() {
         .expect("tmp2m in the series group")["quantization"] = json!({"type": "linear", "offset": -60.0,
         "scale": 0.5, "minimumCode": 0, "maximumCode": 220, "nodataCode": 255});
     put_json(&mut objects, &group_key, &group);
-    // A crc of its own, so the isolate cache cannot answer with the store as written.
+    // A crc of its own, so the process cache cannot answer with the store as written.
     let manifest_key = format!("{RUN}/manifest.json");
     let mut manifest: Value = serde_json::from_slice(&objects[&manifest_key]).expect("manifest");
     for entry in manifest["bundles"].as_array_mut().expect("bundles") {

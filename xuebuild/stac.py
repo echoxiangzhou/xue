@@ -16,6 +16,8 @@ import json
 import posixpath
 import re
 import zlib
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
@@ -24,7 +26,8 @@ from typing import Any
 from .bundles import VECTOR_BUNDLES, bundle_variable_ids
 from .errors import ManifestError, XueError
 from .ladder import VARIANT_TIERS
-from .manifest import is_shared_store_path, iso_z
+from .liveitem import RUNS_FIELD, collection_runs, own_item_href
+from .manifest import iso_z
 from .reproject import ProjectedGrid
 from .sources import SOURCES, SourceSpec, source_spec
 from .variables import VARIABLES
@@ -36,6 +39,7 @@ COLLECTION_FILENAME = "collection.json"
 ITEM_FILENAME = "item.json"
 INDEX_FILENAME = "index.json"
 SHOWCASE_COLLECTION_ID = "showcase"
+SHOWCASE_ITEMS_FILENAME = "items.json"
 
 FORECAST_EXTENSION = "https://stac-extensions.github.io/forecast/v0.2.0/schema.json"
 DATACUBE_EXTENSION = "https://stac-extensions.github.io/datacube/v2.3.0/schema.json"
@@ -120,6 +124,13 @@ def _source_prose(source: SourceSpec) -> dict[str, Any]:
         return _PROSE["sources"][source.id]
     except KeyError as exc:  # pragma: no cover - the table is held to the registry by a test
         raise StacError(f"no catalog prose for source {source.id}") from exc
+
+
+def catalogued(source: SourceSpec) -> bool:
+    """Whether the root catalog names the source's Collection: a source with
+    a live feed, unless its prose marks it ``paused`` (its publishing is
+    stopped and its runs taken off the bucket, so a child link would 404)."""
+    return source.live and not _source_prose(source).get("paused", False)
 
 
 def _stamp_year(text: str, start_datetime: str) -> str:
@@ -443,15 +454,13 @@ def _data_assets(
     not alternates of one another in the alternate-assets sense — different
     bytes — so each is an asset of its own.
 
-    A shared store (``bundles[.<tier>].zarr``, or a segment of one) is the
-    href of every bundle's asset of its tier; such an asset says which
-    bundle it stands for in ``xue:bundle``, the id a reader selects in the
-    group's ``xue_bundles``, and its ``file:size`` is that bundle's share."""
+    Every asset says which bundle it belongs to in ``xue:bundle``. A shared
+    store (``bundles[.<tier>].zarr``, or a segment of one) is the href of
+    every bundle's asset of its tier; there ``xue:bundle`` is also the id a
+    reader selects in the group's ``xue_bundles``, and ``file:size`` is that
+    bundle's share."""
     assets: dict[str, Any] = {}
     store = entry.get("zarr")
-
-    def bundle_field(path: str) -> dict[str, Any]:
-        return {"xue:bundle": bundle_id} if is_shared_store_path(path) else {}
 
     if store is not None and "segments" in store:
         # A rolling window's store cut by the clock (docs/zarr-profile.md,
@@ -468,7 +477,7 @@ def _data_assets(
                 "xue:kind": "store",
                 "xue:tier": tier,
                 "xue:segment": start,
-                **bundle_field(segment["path"]),
+                "xue:bundle": bundle_id,
                 **_file_fields(segment["byteLength"], segment["crc32"], single_file=False),
             }
     elif store is not None:
@@ -479,7 +488,7 @@ def _data_assets(
             "roles": roles,
             "xue:kind": "store",
             "xue:tier": tier,
-            **bundle_field(store["path"]),
+            "xue:bundle": bundle_id,
             **_file_fields(store["byteLength"], store["crc32"], single_file=False),
         }
     if "path" in entry:
@@ -490,6 +499,7 @@ def _data_assets(
             "roles": roles,
             "xue:kind": "container",
             "xue:tier": tier,
+            "xue:bundle": bundle_id,
             **_file_fields(entry["byteLength"], entry["crc32"], single_file=True),
         }
     return assets
@@ -568,7 +578,14 @@ def manifest_assets(manifest: dict[str, Any], manifest_crc32: str) -> dict[str, 
     for bundle in manifest["bundles"]:
         bundle_id = bundle["variable"]
         title = _bundle_title(bundle_id)
-        assets.update(_data_assets(bundle, bundle_id, bundle_id=bundle_id, tier="full", title=title, roles=["data"]))
+        full = _data_assets(bundle, bundle_id, bundle_id=bundle_id, tier="full", title=title, roles=["data"])
+        if "grid" in bundle:
+            # The bundle's own full grid, verbatim: the bundles of one run
+            # may differ, so the Item-level `xue:grid` cannot stand for each.
+            # Not `xue:grid`, which on a tier's asset is its `{width, height}`.
+            for asset in full.values():
+                asset["xue:bundleGrid"] = bundle["grid"]
+        assets.update(full)
         series = bundle.get("series")
         if series is not None:
             # The series companion (`docs/zarr-profile.md`, "Series store"):
@@ -582,6 +599,7 @@ def manifest_assets(manifest: dict[str, Any], manifest_crc32: str) -> dict[str, 
                 "xue:kind": "store",
                 "xue:tier": "full",
                 "xue:series": True,
+                "xue:bundle": bundle_id,
                 **_file_fields(series["byteLength"], series["crc32"], single_file=False),
             }
         for variant in bundle.get("variants", []):
@@ -596,6 +614,8 @@ def manifest_assets(manifest: dict[str, Any], manifest_crc32: str) -> dict[str, 
             )
             for asset in reduced.values():
                 asset["xue:grid"] = {"width": variant["width"], "height": variant["height"]}
+                # What a viewer picks a tier by on a slow connection.
+                asset["xue:bandwidth"] = variant["bandwidth"]
             assets.update(reduced)
         poster = bundle.get("poster")
         if poster is not None:
@@ -605,8 +625,13 @@ def manifest_assets(manifest: dict[str, Any], manifest_crc32: str) -> dict[str, 
                 "title": f"{title} (first-frame poster)",
                 "roles": ["overview"],
                 "xue:kind": "poster",
+                "xue:bundle": bundle_id,
                 "xue:grid": {"width": poster["width"], "height": poster["height"]},
                 **_file_fields(poster["byteLength"], poster["crc32"], single_file=True),
+                # The bundle's own metadata (its axis, profile, variables and
+                # the poster's grid), parsed: what a viewer configures a layer
+                # by before any byte of the bundle arrives.
+                "xue:metadata": json.loads(poster["metadataJson"]),
             }
         video = bundle.get("video")
         if video is not None:
@@ -616,6 +641,7 @@ def manifest_assets(manifest: dict[str, Any], manifest_crc32: str) -> dict[str, 
                 "title": f"{title} (H.264 companion)",
                 "roles": ["data"],
                 "xue:kind": "video",
+                "xue:bundle": bundle_id,
                 "xue:tier": "full",
                 "xue:codec": video["codec"],
                 "xue:grid": {"width": video["width"], "height": video["height"]},
@@ -627,6 +653,7 @@ def manifest_assets(manifest: dict[str, Any], manifest_crc32: str) -> dict[str, 
                 "title": f"{title} (H.264 companion index)",
                 "roles": ["metadata"],
                 "xue:kind": "video-index",
+                "xue:bundle": bundle_id,
             }
     columns = manifest.get("columns")
     if columns is not None:
@@ -654,7 +681,7 @@ def _up(depth: int) -> str:
 
 
 def _item_properties(
-    manifest: dict[str, Any], *, source: SourceSpec, grid: dict[str, Any] | None, bbox: list[float] | None
+    manifest: dict[str, Any], *, source: SourceSpec | CaseSource, grid: dict[str, Any] | None, bbox: list[float] | None
 ) -> tuple[dict[str, Any], list[str]]:
     """The properties block shared by a run's Item and a case's, and the
     extensions it uses."""
@@ -677,10 +704,16 @@ def _item_properties(
         "xue:product": manifest["product"],
         "xue:source": source.id,
         "xue:runTime": manifest["runTime"],
+        # The pointer's `run`: the hour of `runTime`, which the pointer's
+        # validator holds it to, for a rolling round too.
+        "xue:run": run_time.strftime("%Y%m%d%H"),
         "xue:forecastHours": manifest["forecastHours"],
         "xue:observation": source.observation,
         "xue:manifestSchemaVersion": manifest["schemaVersion"],
         "xue:frameCount": len(leads) if from_metadata else None,
+        # The bundles in the manifest's order, which a reader rebuilding the
+        # manifest keeps; every bundle's assets are keyed by its id.
+        "xue:bundles": [bundle["variable"] for bundle in manifest["bundles"]],
         "cube:dimensions": dimensions,
         "cube:variables": _variables_of(manifest, ["time", "y", "x"] if grid is not None else ["time"]),
     }
@@ -775,13 +808,87 @@ def _run_label(manifest: dict[str, Any], source: SourceSpec) -> str:
     return f"{run_time.strftime('%Y-%m-%d %HZ')} cycle"
 
 
-def case_item(entry: dict[str, Any], manifest: dict[str, Any], manifest_crc32: str) -> dict[str, Any]:
+# The `showcase.json` row fields a case Item carries verbatim as
+# `xue:<field>`, beside those it states in a shape of its own (the id, the
+# prose, `bbox`, `grid`, the default variable, the event time, the tags, the
+# credit) and those the manifest gives (`model`, `product`, `runTime`,
+# `forecastHours`; `modelId` is `xue:source`, `manifestCrc32` the manifest
+# asset's `xue:crc32`). With them a viewer lists and opens a case from its
+# Item alone. The blocks' paths stay relative to the case's directory, as in
+# the row.
+CASE_ROW_FIELDS = (
+    "run",
+    "dataBbox",
+    "variables",
+    "byteLength",
+    "timeZone",
+    "timeline",
+    "view",
+    "markers",
+    "captions",
+    "parts",
+    "wind",
+    "imagery",
+    "radar",
+    "fire",
+    "river",
+    "context",
+)
+
+
+@dataclass(frozen=True)
+class CaseSource:
+    """What a case's Item takes from its source: the id (``xue:source``),
+    whether it is an observation (no forecast fields) and the ``license``
+    (an SPDX id, or ``other``)."""
+
+    id: str
+    observation: bool
+    license: str
+
+
+def _registered_case_source(model_id: str) -> CaseSource:
+    source = source_spec(model_id)
+    return CaseSource(source.id, source.observation, _source_prose(source)["license"])
+
+
+_LICENSE = re.compile(r"[\w\-\.\+]+")
+
+
+def _given_case_source(model_id: str, given: Any) -> CaseSource:
+    """A source the registry does not hold, as a caller describes it:
+    ``{"id", "observation", "license"}``. A registered id is refused, so a
+    case of a registered source always carries the registry's license."""
+    if model_id in SOURCES:
+        raise StacError(f"source {model_id} is registered; its cases take their identity from the registry")
+    if not isinstance(given, Mapping) or set(given) != {"id", "observation", "license"}:
+        raise StacError(f"source {model_id} must be given as {{id, observation, license}}, not {given!r}")
+    if given["id"] != model_id:
+        raise StacError(f"source {model_id} is given under the id {given['id']!r}")
+    if not isinstance(given["observation"], bool):
+        raise StacError(f"source {model_id}'s observation is {given['observation']!r}, not a boolean")
+    license = given["license"].strip() if isinstance(given["license"], str) else None
+    # STAC 1.1's pattern for `license`: an SPDX id or `other`, no spaces.
+    if not license or _LICENSE.fullmatch(license) is None:
+        raise StacError(f"source {model_id}'s license is {given['license']!r}, not an SPDX id or other")
+    return CaseSource(model_id, given["observation"], license)
+
+
+def case_item(
+    entry: dict[str, Any], manifest: dict[str, Any], manifest_crc32: str, *, source: CaseSource | None = None
+) -> dict[str, Any]:
     """The Item for one showcase case, from its ``showcase.json`` row and its
     manifest. The row carries what the manifest does not — the exact grid
     the case was encoded on, the event time, the eleven-locale prose — so
     the case's ``bbox`` is its ``dataBbox`` and its spatial steps are
-    exact."""
-    source = source_spec(entry["modelId"])
+    exact. ``source`` describes a source the registry does not hold; by
+    default the row's ``modelId`` is looked up in the registry."""
+    if source is None:
+        source = _registered_case_source(entry["modelId"])
+    elif source.id != entry["modelId"]:
+        raise StacError(f"case {entry['id']} is of source {entry['modelId']}, not {source.id}")
+    elif source.id in SOURCES:
+        raise StacError(f"source {source.id} is registered; its cases take their identity from the registry")
     bbox = [float(value) for value in entry["dataBbox"]]
     # The steps off the manifest's metadata are exact (a poster's are the
     # grid's doubled); the row's bbox and dimensions only approximate them.
@@ -797,7 +904,7 @@ def case_item(entry: dict[str, Any], manifest: dict[str, Any], manifest_crc32: s
         {
             "title": entry["title"]["en"],
             "description": entry["summary"]["en"],
-            "license": _source_prose(source)["license"],
+            "license": source.license,
             "xue:case": entry["id"],
             "xue:title": entry["title"],
             "xue:summary": entry["summary"],
@@ -815,6 +922,9 @@ def case_item(entry: dict[str, Any], manifest: dict[str, Any], manifest_crc32: s
         properties["xue:tags"] = list(entry["tags"])
     if "credit" in entry:
         properties["xue:credit"] = entry["credit"]
+    for field in CASE_ROW_FIELDS:
+        if field in entry:
+            properties[f"xue:{field}"] = entry[field]
     item: dict[str, Any] = {
         "type": "Feature",
         "stac_version": STAC_VERSION,
@@ -1287,7 +1397,7 @@ def point_product_collection(product: str, item: dict[str, Any], item_relative_p
 
 def source_collection(source: SourceSpec, item: dict[str, Any], item_relative_path: str | None) -> dict[str, Any]:
     """The Collection of one live source: its extent is the live run's
-    (only the newest run is kept), and its ``item`` and ``latest-version``
+    (the runs kept beside it are added at upload, ``retain_runs``), and its ``item`` and ``latest-version``
     links both name the **live Item** beside it (``item.json`` in the same
     directory, the run's Item relocated to a stable path) — ``latest-version``
     because the Collection is the STAC face of the live pointer and a
@@ -1349,11 +1459,79 @@ def source_collection(source: SourceSpec, item: dict[str, Any], item_relative_pa
     return collection
 
 
-def showcase_collection(items: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
+def retain_runs(collection: dict[str, Any], previous: dict[str, Any] | None, *, keep: int) -> dict[str, Any]:
+    """``collection`` (as ``source_collection`` wrote it for the run going
+    live) with the runs the bucket keeps beside it: ``xue:runs`` names the
+    live run and then the runs ``previous`` (the Collection on the bucket
+    now, None when there is none) listed, newest first, ``keep`` in all;
+    each earlier run gets an ``item`` link to its own Item beside its
+    manifest, titled as ``previous`` titled it. Publishing the run that is
+    already live (a top-up, a column attach) keeps the list as it is, so
+    only a run going live moves it, and ``keep`` matters only then.
+
+    The extent and the ``forecast:reference_datetime`` summary stay the
+    live run's: the shell and the prune read only ``xue:runs``. A
+    Collection whose run has no Item of its own (a rolling round) is
+    returned as it is: its earlier rounds are not addressable."""
+    if keep < 1:
+        raise StacError("keep must be at least 1")
+    live = collection["xue:live"]
+    if collection_runs(collection) != [live]:
+        return collection
+    earlier = collection_runs(previous) if previous is not None else []
+    if earlier[:1] == [live]:
+        runs = earlier
+    else:
+        runs = [live, *[run for run in earlier if run != live]][:keep]
+    titles: dict[str, str] = {}
+    if previous is not None:
+        previous_live = previous.get("xue:live")
+        for link in previous.get("links", []):
+            href, title = link.get("href"), link.get("title")
+            if not isinstance(title, str):
+                continue
+            if link.get("rel") == "item" and href == ITEM_FILENAME and isinstance(previous_live, str):
+                titles[previous_live] = title
+            elif link.get("rel") == "item" and isinstance(href, str):
+                titles.setdefault(posixpath.basename(posixpath.dirname(href)), title)
+    retained = {key: value for key, value in collection.items() if key != "links"}
+    retained[RUNS_FIELD] = runs
+    links = list(collection["links"])
+    at = next(index for index, link in enumerate(links) if link["rel"] == "alternate") + 1
+    links[at:at] = [
+        {
+            "rel": "item",
+            "href": own_item_href(run),
+            "type": GEOJSON_MEDIA_TYPE,
+            **({"title": titles[run]} if run in titles else {}),
+        }
+        for run in runs[1:]
+    ]
+    retained["links"] = links
+    validate_collection(retained)
+    return retained
+
+
+_SHOWCASE_IDENTITY: dict[str, Any] = {
+    "title": "Xue showcase cases",
+    "description": (
+        "Historical weather events, each a past run or observation window cropped to the event: "
+        "the archive the viewer keeps when live runs are pruned."
+    ),
+    "providers": [_XUE_PROVIDER],
+}
+
+
+def showcase_collection(
+    items: list[tuple[str, dict[str, Any]]], *, identity: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
     """The Collection of the showcase cases, at ``showcase/collection.json``:
     one ``item`` link per case, an extent that is the union of theirs. The
     cases come from several sources under several licenses, so the
-    Collection's is ``other`` and each Item states its own."""
+    Collection's is ``other`` and each Item states its own. ``identity``
+    (``title``, ``description``, ``providers``) is this catalog's unless a
+    showcase published elsewhere gives its own."""
+    identity = identity or _SHOWCASE_IDENTITY
     bboxes = [item["bbox"] for _, item in items]
     intervals = [[item["properties"]["start_datetime"], item["properties"]["end_datetime"]] for _, item in items]
     collection: dict[str, Any] = {
@@ -1361,14 +1539,11 @@ def showcase_collection(items: list[tuple[str, dict[str, Any]]]) -> dict[str, An
         "stac_version": STAC_VERSION,
         "stac_extensions": [],
         "id": SHOWCASE_COLLECTION_ID,
-        "title": "Xue showcase cases",
-        "description": (
-            "Historical weather events, each a past run or observation window cropped to the event: "
-            "the archive the viewer keeps when live runs are pruned."
-        ),
+        "title": identity["title"],
+        "description": identity["description"],
         "license": "other",
         "keywords": ["weather", "case study", "zarr"],
-        "providers": [_XUE_PROVIDER],
+        "providers": [dict(provider) for provider in identity["providers"]],
         "extent": {
             "spatial": {"bbox": [_union_bbox(bboxes), *bboxes] if bboxes else [[-180.0, -90.0, 180.0, 90.0]]},
             "temporal": {
@@ -1384,6 +1559,16 @@ def showcase_collection(items: list[tuple[str, dict[str, Any]]]) -> dict[str, An
         "links": [
             {"rel": "root", "href": f"../{CATALOG_FILENAME}", "type": STAC_JSON_MEDIA_TYPE},
             {"rel": "parent", "href": f"../{CATALOG_FILENAME}", "type": STAC_JSON_MEDIA_TYPE},
+            # Every case Item in one document, for a reader that lists them
+            # all (the viewer's showcase page) in one request. `items` is the
+            # rel OGC API Features and the STAC API give a Collection's items
+            # endpoint; here it is one static FeatureCollection.
+            {
+                "rel": "items",
+                "href": SHOWCASE_ITEMS_FILENAME,
+                "type": GEOJSON_MEDIA_TYPE,
+                "title": "Every case Item, in showcase.json's order",
+            },
             *(
                 {"rel": "item", "href": href, "type": GEOJSON_MEDIA_TYPE, "title": item["properties"]["title"]}
                 for href, item in items
@@ -1391,6 +1576,31 @@ def showcase_collection(items: list[tuple[str, dict[str, Any]]]) -> dict[str, An
         ],
     }
     validate_collection(collection)
+    return collection
+
+
+def showcase_item_collection(items: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
+    """Every case Item in ``showcase.json``'s order as one static STAC
+    ItemCollection at ``showcase/items.json``: each the Item beside its
+    manifest (``items`` pairs ``<case>/item.json`` with it), relocated to
+    ``showcase/`` so its hrefs reach the same objects from there."""
+    features = [
+        relocate_item(
+            item,
+            from_dir=f"{SHOWCASE_COLLECTION_ID}/{posixpath.dirname(href)}",
+            to_dir=SHOWCASE_COLLECTION_ID,
+        )
+        for href, item in items
+    ]
+    collection: dict[str, Any] = {
+        "type": "FeatureCollection",
+        "features": features,
+        "links": [
+            {"rel": "root", "href": f"../{CATALOG_FILENAME}", "type": STAC_JSON_MEDIA_TYPE},
+            {"rel": "parent", "href": COLLECTION_FILENAME, "type": STAC_JSON_MEDIA_TYPE},
+        ],
+    }
+    validate_item_collection(collection)
     return collection
 
 
@@ -1406,7 +1616,8 @@ def _union_bbox(bboxes: list[list[float]]) -> list[float]:
 
 
 def root_catalog() -> dict[str, Any]:
-    """The root Catalog: one child per source with a live feed, in registry
+    """The root Catalog: one child per source with a live feed that is not
+    paused (``catalogued``), in registry
     order, then one per point product and the showcase. A pure function of
     the registry and that fixed list, so every publish — of a run, of an
     hour of soundings, of a round of airports — rewrites the same bytes."""
@@ -1436,7 +1647,7 @@ def root_catalog() -> dict[str, Any]:
                     "title": _source_prose(source)["title"],
                 }
                 for source in SOURCES.values()
-                if source.live
+                if catalogued(source)
             ),
             *(
                 {
@@ -1539,6 +1750,12 @@ def validate_item(item: dict[str, Any]) -> None:
         isinstance(assets, dict) and ("manifest" in assets or "index" in assets),
         "assets must include the manifest or the index",
     )
+    manifest = assets.get("manifest")
+    if manifest is not None:
+        _require(
+            isinstance(manifest.get("href"), str) and manifest["href"].endswith(f"?v={manifest.get('xue:crc32')}"),
+            "the manifest asset's ?v= must be its xue:crc32",
+        )
     for key, asset in assets.items():
         _require(isinstance(asset, dict) and isinstance(asset.get("href"), str), f"asset {key} needs an href")
         _require(not asset["href"].startswith(("/", "http:", "https:")), f"asset {key} href must be relative")
@@ -1554,6 +1771,49 @@ def validate_item(item: dict[str, Any]) -> None:
                 checksum == CRC32_MULTIHASH_PREFIX + crc32,
                 f"asset {key} file:checksum must be its crc32 as a multihash",
             )
+        _validate_shell_fields(key, asset)
+    bundles = properties.get("xue:bundles")
+    if bundles is not None:
+        _require(
+            isinstance(bundles, list) and all(isinstance(bundle, str) for bundle in bundles),
+            "xue:bundles must be a list of bundle ids",
+        )
+        _require(len(set(bundles)) == len(bundles), "xue:bundles must not repeat a bundle")
+        # A reader finds a bundle's assets by `xue:bundle`, never by key.
+        for key, asset in assets.items():
+            if asset.get("xue:kind") in ("manifest", None) or asset.get("xue:columns"):
+                continue
+            _require(asset.get("xue:bundle") in bundles, f"asset {key} names no bundle of xue:bundles")
+
+
+def _validate_shell_fields(key: str, asset: dict[str, Any]) -> None:
+    """The fields a viewer rebuilds a manifest from: a reduced tier's
+    bandwidth and size, a poster's metadata, a full tier's grid block."""
+    tier = asset.get("xue:tier")
+    bandwidth = asset.get("xue:bandwidth")
+    if bandwidth is not None:
+        _require(tier not in (None, "full"), f"asset {key} xue:bandwidth belongs to a reduced tier")
+        _require(
+            isinstance(bandwidth, int) and not isinstance(bandwidth, bool) and bandwidth > 0,
+            f"asset {key} xue:bandwidth must be a positive integer",
+        )
+    elif tier not in (None, "full") and asset.get("xue:kind") in ("store", "container"):
+        _require(False, f"asset {key} is a reduced tier without xue:bandwidth")
+    metadata = asset.get("xue:metadata")
+    if metadata is not None:
+        _require(asset.get("xue:kind") == "poster", f"asset {key} xue:metadata belongs to a poster")
+        _require(isinstance(metadata, dict), f"asset {key} xue:metadata must be an object")
+    for field in ("xue:grid", "xue:bundleGrid"):
+        grid = asset.get(field)
+        if grid is not None:
+            _require(
+                isinstance(grid, dict) and isinstance(grid.get("width"), int) and isinstance(grid.get("height"), int),
+                f"asset {key} {field} needs a width and a height",
+            )
+    if "xue:bundleGrid" in asset:
+        _require(tier == "full", f"asset {key} xue:bundleGrid belongs to a full tier")
+    if tier not in (None, "full") and asset.get("xue:kind") in ("store", "container"):
+        _require("xue:grid" in asset, f"asset {key} is a reduced tier without xue:grid")
 
 
 def validate_collection(collection: dict[str, Any]) -> None:
@@ -1573,6 +1833,22 @@ def validate_collection(collection: dict[str, Any]) -> None:
     for interval in intervals:
         _require(isinstance(interval, list) and len(interval) == 2, "a temporal interval is two bounds")
     _validate_links(collection, "root", "parent")
+
+
+def validate_item_collection(collection: dict[str, Any]) -> None:
+    _require(collection.get("type") == "FeatureCollection", "type must be FeatureCollection")
+    features = collection.get("features")
+    _require(isinstance(features, list), "features must be a list")
+    for item in features:
+        validate_item(item)
+    ids = [item["id"] for item in features]
+    _require(len(set(ids)) == len(ids), "an item collection must not repeat an id")
+    links = collection.get("links")
+    _require(isinstance(links, list), "links must be a list")
+    rels = [link.get("rel") for link in links if isinstance(link, dict)]
+    _require(len(rels) == len(links), "a link must be an object")
+    for rel in ("root", "parent"):
+        _require(rel in rels, f"an item collection needs a {rel} link")
 
 
 def validate_catalog(catalog: dict[str, Any]) -> None:
@@ -1725,20 +2001,137 @@ def write_point_product_documents(
     }
 
 
-def write_showcase_documents(output_dir: Path, catalog: dict[str, Any]) -> dict[str, Any]:
+_PROVIDER_ROLES = frozenset({"licensor", "producer", "processor", "host"})
+
+
+def _text(value: Any, what: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise StacError(f"{what} must be a non-empty string, not {value!r}")
+    return value.strip()
+
+
+def _given_site(site: Any) -> dict[str, Any]:
+    """A showcase published outside this catalog, as its publisher describes
+    it: ``{"catalog": {"id", "title", "description"}, "collection":
+    {"title", "description", "providers"}}``, each provider a STAC Provider
+    object (``name``; optional ``description``, ``roles``, ``url``)."""
+    if not isinstance(site, Mapping) or set(site) != {"catalog", "collection"}:
+        raise StacError(f"a site is given as {{catalog, collection}}, not {site!r}")
+    catalog, collection = site["catalog"], site["collection"]
+    if not isinstance(catalog, Mapping) or set(catalog) != {"id", "title", "description"}:
+        raise StacError(f"a site's catalog is given as {{id, title, description}}, not {catalog!r}")
+    if not isinstance(collection, Mapping) or set(collection) != {"title", "description", "providers"}:
+        raise StacError(f"a site's collection is given as {{title, description, providers}}, not {collection!r}")
+    if catalog["id"] == CATALOG_ID:
+        raise StacError(f"a site's catalog cannot take this catalog's id {CATALOG_ID!r}")
+    providers = collection["providers"]
+    if not isinstance(providers, list) or not providers:
+        raise StacError("a site's collection names at least one provider")
+    checked = []
+    for provider in providers:
+        if not isinstance(provider, Mapping) or not set(provider) <= {"name", "description", "roles", "url"}:
+            raise StacError(f"a provider is {{name, description?, roles?, url?}}, not {provider!r}")
+        entry: dict[str, Any] = {"name": _text(provider.get("name"), "a provider's name")}
+        if "description" in provider:
+            entry["description"] = _text(provider["description"], "a provider's description")
+        if "roles" in provider:
+            roles = provider["roles"]
+            if not isinstance(roles, list) or not roles or not set(roles) <= _PROVIDER_ROLES:
+                raise StacError(f"a provider's roles are some of {sorted(_PROVIDER_ROLES)}, not {roles!r}")
+            entry["roles"] = list(roles)
+        if "url" in provider:
+            url = _text(provider["url"], "a provider's url")
+            if not url.startswith(("https://", "http://")):
+                raise StacError(f"a provider's url is absolute, not {url!r}")
+            entry["url"] = url
+        checked.append(entry)
+    return {
+        "catalog": {
+            "id": _text(catalog["id"], "a site's catalog id"),
+            "title": _text(catalog["title"], "a site's catalog title"),
+            "description": _text(catalog["description"], "a site's catalog description"),
+        },
+        "collection": {
+            "title": _text(collection["title"], "a site's collection title"),
+            "description": _text(collection["description"], "a site's collection description"),
+            "providers": checked,
+        },
+    }
+
+
+def site_catalog(site: Mapping[str, Any]) -> dict[str, Any]:
+    """The root Catalog of a showcase published outside this catalog: its
+    publisher's id, title and description, and one child, the showcase."""
+    catalog: dict[str, Any] = {
+        "type": "Catalog",
+        "stac_version": STAC_VERSION,
+        "id": site["catalog"]["id"],
+        "title": site["catalog"]["title"],
+        "description": site["catalog"]["description"],
+        "links": [
+            {"rel": "root", "href": f"./{CATALOG_FILENAME}", "type": STAC_JSON_MEDIA_TYPE},
+            {
+                "rel": "child",
+                "href": f"{SHOWCASE_COLLECTION_ID}/{COLLECTION_FILENAME}",
+                "type": STAC_JSON_MEDIA_TYPE,
+                "title": site["collection"]["title"],
+            },
+        ],
+    }
+    validate_catalog(catalog)
+    return catalog
+
+
+def write_showcase_documents(
+    output_dir: Path,
+    catalog: dict[str, Any],
+    *,
+    sources: Mapping[str, Mapping[str, Any]] | None = None,
+    site: Mapping[str, Any] | None = None,
+    root: bool = True,
+) -> dict[str, Any]:
     """Write one Item per case of ``catalog`` (the ``showcase.json``
-    payload) beside its manifest, the showcase Collection, and the root
-    catalog. Returns the paths written."""
+    payload) beside its manifest, every one of them again in
+    ``showcase/items.json``, the showcase Collection, and, with ``root``,
+    the root catalog. Returns the paths written.
+
+    ``sources`` describes the sources the registry does not hold, by
+    ``modelId``: ``{"id", "observation", "license"}``. ``site`` describes a
+    showcase published outside this catalog (`_given_site`): its Collection
+    then carries the site's title, description and providers, and its root
+    catalog is the site's, with the showcase as its one child, in place of
+    this catalog's root and landing page. ``root=False`` writes no root
+    catalog at all, for a publisher that keeps its own."""
+    checked_site = _given_site(site) if site is not None else None
+    # Every description is checked, a source no case names included: a
+    # misspelt key would otherwise pass unnoticed.
+    given = {model_id: _given_case_source(model_id, description) for model_id, description in (sources or {}).items()}
     items: list[tuple[str, dict[str, Any]]] = []
     item_paths: list[str] = []
     for entry in catalog["cases"]:
+        model_id = entry["modelId"]
+        source = given.get(model_id)
         manifest_path = output_dir / entry["manifestPath"]
         manifest_bytes = manifest_path.read_bytes()
-        item = case_item(entry, json.loads(manifest_bytes), _crc32_of(manifest_bytes))
+        item = case_item(entry, json.loads(manifest_bytes), _crc32_of(manifest_bytes), source=source)
         item_path = manifest_path.with_name(ITEM_FILENAME)
         _write_json(item_path, item)
         item_paths.append(str(item_path))
         items.append((f"{item_path.parent.name}/{ITEM_FILENAME}", item))
+    item_collection_path = output_dir / SHOWCASE_COLLECTION_ID / SHOWCASE_ITEMS_FILENAME
+    _write_json(item_collection_path, showcase_item_collection(items))
     collection_path = output_dir / SHOWCASE_COLLECTION_ID / COLLECTION_FILENAME
-    _write_json(collection_path, showcase_collection(items))
-    return {"items": item_paths, "collection": str(collection_path), **_write_root(output_dir)}
+    identity = checked_site["collection"] if checked_site else None
+    _write_json(collection_path, showcase_collection(items, identity=identity))
+    written: dict[str, Any] = {
+        "items": item_paths,
+        "itemCollection": str(item_collection_path),
+        "collection": str(collection_path),
+    }
+    if root and checked_site is not None:
+        catalog_path = output_dir / CATALOG_FILENAME
+        _write_json(catalog_path, site_catalog(checked_site))
+        written["catalog"] = str(catalog_path)
+    elif root:
+        written.update(_write_root(output_dir))
+    return written

@@ -13,14 +13,14 @@ import {
   FORECAST_MODELS,
   type ForecastBundleId,
   type ForecastModelId,
-  fetchLatestPointer,
-  fetchManifest,
   hasBundle,
   mosaicMembers,
   type VariantDescriptor,
 } from "../../data/manifest";
+import { fetchLiveRun, headManifest, pollLiveRun } from "../../data/stacfetch";
 import { FIELD_ANCHOR_LAYER } from "../../map/basemap";
 import { dataBaseUrl } from "../../site/site";
+import type { RunLifetime } from "../../ui/scope";
 import { bandContains, mosaicBands, primaryMember } from "./mosaic";
 
 /** What the mosaic reads off the page, at call time. */
@@ -30,7 +30,6 @@ export interface MosaicDeps {
       PageState,
       | "activeFrameIndex"
       | "activeSession"
-      | "initializeSequence"
       | "layersAdded"
       | "ready"
       | "requestedFrameIndex"
@@ -39,6 +38,9 @@ export interface MosaicDeps {
     >
   > &
     Pick<PageState, "mosaic">;
+  /** The run lifetime (`scope.ts`): a member's session is taken up only
+   * into the run it was opened for. */
+  readonly runs: Pick<RunLifetime, "current">;
   readonly map: MaplibreMap;
   readonly slots: { readonly fill: RasterSlot };
   readonly slider: HTMLInputElement;
@@ -79,12 +81,13 @@ export const MOSAIC_MEMBER_CREDITS: Partial<Record<ForecastModelId, string>> = {
   meteosat: "meteosat",
 } as Partial<Record<ForecastModelId, string>>;
 
-/** Read every member's pointer and manifest at once; a member whose
- * pointer is missing, whose manifest this shell refuses, or whose feed
- * fails outright is left out — the mosaic never fails on one disk. */
+/** Read every member's live run at once (its Item, else its pointer and
+ * manifest); a member with neither, whose manifest this shell refuses, or
+ * whose feed fails outright is left out — the mosaic never fails on one
+ * disk. */
 export async function openMosaicMembers(model: ForecastModelId): Promise<MosaicMember[]> {
   const infos = mosaicMembers(model);
-  const settled = await Promise.allSettled(infos.map((info) => fetchManifest(dataBaseUrl(), info.id)));
+  const settled = await Promise.allSettled(infos.map((info) => fetchLiveRun(dataBaseUrl(), info.id)));
   const members: MosaicMember[] = [];
   for (const [index, result] of settled.entries()) {
     const info = infos[index]!;
@@ -212,7 +215,7 @@ export function createMosaic(deps: MosaicDeps) {
   function applyMosaicMembers(): void {
     if (!deps.page.mosaic || !deps.page.activeSession || !deps.page.layersAdded) return;
     const wanted = deps.page.activeSession.id;
-    const sequence = deps.page.initializeSequence;
+    const scope = deps.runs.current();
     for (const member of deps.page.mosaic.members) {
       if (member.id === deps.page.mosaic.primary) continue;
       const slot = ensureMemberSlot(member);
@@ -228,9 +231,9 @@ export function createMosaic(deps: MosaicDeps) {
       const resident = deps.sessionRegistry.member(member.id, wanted);
       const stale = resident && !deps.sameTier(resident.variant, tier) ? resident : null;
       deps.sessionRegistry
-        .load(wanted, sequence, "overlay", member, { replace: stale !== null, tier })
+        .load(wanted, scope, "overlay", member, { replace: stale !== null, tier })
         .then((session) => {
-          if (sequence !== deps.page.initializeSequence || !deps.page.ready) return;
+          if (!scope.live || !deps.page.ready) return;
           if (member.wanted !== key || member.slot !== slot) return;
           attachMember(slot, session);
           if (stale && stale !== session) deps.disposeSession(stale);
@@ -242,7 +245,7 @@ export function createMosaic(deps: MosaicDeps) {
           }
         })
         .catch((error: unknown) => {
-          if (sequence !== deps.page.initializeSequence) return;
+          if (!scope.live) return;
           if (error instanceof DOMException && error.name === "AbortError") return;
           console.warn(`mosaic: ${member.id} ${wanted} not opened:`, error instanceof Error ? error.message : error);
         });
@@ -277,22 +280,23 @@ export function createMosaic(deps: MosaicDeps) {
     return deps.frameAxis().map((_, index) => deps.memberOffsetForFrame(session, index) ?? -1);
   }
 
-  /** Poll the members' pointers: a changed primary reopens the view as any
+  /** Poll the members' live runs (each through the route it was read
+   * through): a changed primary reopens the view as any
    * new run does; a changed other member swaps its own sessions alone; a
    * member that has appeared changes the bands. */
   async function checkMosaicForNewRuns(): Promise<void> {
     if (!deps.page.mosaic || document.hidden || deps.page.switching) return;
     const current = deps.page.mosaic;
     const infos = mosaicMembers(deps.page.selectedModelId);
-    const settled = await Promise.allSettled(infos.map((info) => fetchLatestPointer(dataBaseUrl(), info.id)));
+    const settled = await Promise.allSettled(infos.map((info) => pollLiveRun(dataBaseUrl(), info.id)));
     if (deps.page.mosaic !== current || !deps.page.ready) return;
     let bandsChanged = false;
     for (const [index, result] of settled.entries()) {
       const info = infos[index]!;
       const member = current.members.find((item) => item.id === info.id);
       if (result.status === "rejected") continue;
-      const latest = result.value;
-      if (member && latest.manifestCrc32 === member.manifestCrc) continue;
+      const head = result.value;
+      if (member && head.latest.manifestCrc32 === member.manifestCrc) continue;
       if (member?.id === current.primary) {
         // The primary's run moved: the ordinary new-run path, keeping the
         // playhead by observation time.
@@ -300,7 +304,7 @@ export function createMosaic(deps: MosaicDeps) {
         return;
       }
       try {
-        const loaded = await fetchManifest(dataBaseUrl(), info.id);
+        const loaded = await headManifest(dataBaseUrl(), info.id, head);
         if (deps.page.mosaic !== current || !deps.page.ready) return;
         if (member) {
           member.manifest = loaded.manifest;

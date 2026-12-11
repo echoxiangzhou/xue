@@ -7,10 +7,10 @@ hour, against what it usually carries, and what the gauges on it measured.
 A showcase case may carry that beside its weather field, in a `river/`
 directory of its own named by the case's `river` block
 ([`showcase/README.md`](../showcase/README.md)). There are two kinds. A
-**network** case has a hydrological model's output on a river network —
+network case has a hydrological model's output on a river network —
 one value per reach per frame, the National Water Model on the Guadalupe
 in July 2025 — and publishes the reaches as GeoParquet and each track as a
-[network store](zarr-profile.md#network-store). A **grid** case has its
+[network store](zarr-profile.md#network-store). A grid case has its
 model's discharge as the case's own gridded field (EFAS on the Valencia
 DANA of October 2024, built by the ordinary case pipeline), and its
 `river/` directory carries only what the field does not: the gauges'
@@ -18,6 +18,18 @@ observed series, their reported peaks and the mapped flood extents. Xue
 models nothing itself; it carries what the model, the gauge operators and
 the mapping service published. This document is the normative description
 of that directory, version 1.
+
+The three cases' gauges and places, at the positions their `markers` give
+in `showcase/cases/<id>.json`; a point's name opens its case:
+
+```map {caption="Markers of the river cases: the Guadalupe (NWM) and Valencia (EFAS)" height="320px"}
+- {name: "Hunt", lat: 30.0699, lng: -99.3217, text: "USGS 08165500, Guadalupe River at Hunt; guadalupe-2025", link: "https://xue.ringsaturn.me/showcase/guadalupe-2025"}
+- {name: "Kerrville", lat: 30.0474, lng: -99.1403, text: "USGS 08166200 at Kerrville; guadalupe-2025", link: "https://xue.ringsaturn.me/showcase/guadalupe-2025"}
+- {name: "Comfort", lat: 29.9677, lng: -98.905, text: "USGS 08167000, Guadalupe River at Comfort; guadalupe-2025", link: "https://xue.ringsaturn.me/showcase/guadalupe-2025"}
+- {name: "Poyo at the A-3", lat: 39.475, lng: -0.5917, text: "SAIH gauge poyo-a3; valencia-2024-efas and valencia-2024-efaswb", link: "https://xue.ringsaturn.me/showcase/valencia-2024-efas"}
+- {name: "Forata dam", lat: 39.3583, lng: -0.725, text: "SAIH gauge forata on the Río Magro; valencia-2024-efas and valencia-2024-efaswb", link: "https://xue.ringsaturn.me/showcase/valencia-2024-efaswb"}
+- {name: "Paiporta", lat: 39.4278, lng: -0.4176, text: "town on the lower Rambla del Poyo, no gauge; valencia-2024-efas and valencia-2024-efaswb", link: "https://xue.ringsaturn.me/showcase/valencia-2024-efaswb"}
+```
 
 ## 1. Delivery
 

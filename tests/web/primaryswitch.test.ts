@@ -4,6 +4,7 @@ import { createPrimarySwitch, type PrimarySwitchDeps } from "../../web/src/app/p
 import type { VariableSession } from "../../web/src/app/session";
 import { StoreRejectedError } from "../../web/src/app/sessions";
 import { type ForecastManifest, ManifestRejectedError, type VariantDescriptor } from "../../web/src/data/manifest";
+import { createRunLifetime, type RunEnd, type Scope, Superseded } from "../../web/src/ui/scope";
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -52,7 +53,6 @@ interface Load {
  * test settles, and `log` records the calls whose order matters. */
 function harness({ linkedTime = null as number | null, frames = 10, imagery = false, storageThrows = false } = {}) {
   const page: Page = {
-    initializeSequence: 0,
     resume: null,
     ready: false,
     switching: false,
@@ -71,15 +71,15 @@ function harness({ linkedTime = null as number | null, frames = 10, imagery = fa
   const drawable = new Map<string, VariableSession>();
   const storage = new Map<string, string>();
   let reducedMotion = false;
-  let openRun: (sequence: number) => Promise<ForecastManifest | null> = async () => {
+  let openRun: (sequence: number) => Promise<ForecastManifest> = async () => {
     page.manifest = MANIFEST;
     return MANIFEST;
   };
 
   const spies = {
-    load: vi.fn((id: string, sequence: number, _role?: unknown, _member?: unknown, options?: unknown) => {
+    load: vi.fn((id: string, run: Scope<RunEnd>, _role?: unknown, _member?: unknown, options?: unknown) => {
       const answer = deferred<VariableSession>();
-      loads.push({ id, sequence, options, answer });
+      loads.push({ id, sequence: run.sequence, options, answer });
       return answer.promise;
     }),
     loading: vi.fn((_id: string) => false),
@@ -92,8 +92,8 @@ function harness({ linkedTime = null as number | null, frames = 10, imagery = fa
     teardown: vi.fn((hold: boolean) => log.push(`teardown ${hold}`)),
     runOpening: vi.fn(),
     openImagery: vi.fn(),
-    openRun: vi.fn((sequence: number, _frame: boolean) => openRun(sequence)),
-    showPoster: vi.fn(async (_id: string, _sequence: number) => {}),
+    openRun: vi.fn((run: Scope<RunEnd>, _frame: boolean) => openRun(run.sequence)),
+    showPoster: vi.fn(async (_id: string, _run: Scope<RunEnd>) => {}),
     ensureLayers: vi.fn(),
     commit: vi.fn((next: VariableSession) => {
       page.activeSession = next;
@@ -121,6 +121,10 @@ function harness({ linkedTime = null as number | null, frames = 10, imagery = fa
     reload: vi.fn(),
   };
 
+  // What every run leaves behind, as the page registers it.
+  const runs = createRunLifetime();
+  runs.onEachEnd(({ hold }) => spies.teardown(hold));
+
   const deps: PrimarySwitchDeps = {
     page,
     sessionRegistry: {
@@ -139,7 +143,7 @@ function harness({ linkedTime = null as number | null, frames = 10, imagery = fa
     },
     linkedTime,
     initialFrameCount: 161,
-    teardown: spies.teardown,
+    runs,
     runOpening: spies.runOpening,
     imageryMode: () => imagery,
     openImagery: spies.openImagery,
@@ -182,7 +186,7 @@ function harness({ linkedTime = null as number | null, frames = 10, imagery = fa
     setReducedMotion(on: boolean) {
       reducedMotion = on;
     },
-    setOpenRun(next: (sequence: number) => Promise<ForecastManifest | null>) {
+    setOpenRun(next: (sequence: number) => Promise<ForecastManifest>) {
       openRun = next;
     },
   };
@@ -264,12 +268,16 @@ describe("initialize", () => {
     expect(h.spies.showError).not.toHaveBeenCalled();
   });
 
-  it("loads nothing when the run resolves to none", async () => {
+  it("loads nothing, quietly, when finding the run was overtaken", async () => {
     const h = harness();
-    h.setOpenRun(async () => null);
+    h.setOpenRun(async () => {
+      throw new Superseded();
+    });
     await h.primary.initialize();
     expect(h.spies.load).not.toHaveBeenCalled();
     expect(h.spies.showPoster).not.toHaveBeenCalled();
+    expect(h.spies.showError).not.toHaveBeenCalled();
+    expect(h.spies.runFailed).not.toHaveBeenCalled();
   });
 
   it("marks the page ready before the commit, and enables the transport before playing", async () => {
@@ -306,9 +314,9 @@ describe("initialize", () => {
 describe("initialize, more", () => {
   it("drops a run whose answer arrives after a newer open began", async () => {
     const h = harness();
-    const answers: Deferred<ForecastManifest | null>[] = [];
+    const answers: Deferred<ForecastManifest>[] = [];
     h.setOpenRun(() => {
-      const answer = deferred<ForecastManifest | null>();
+      const answer = deferred<ForecastManifest>();
       answers.push(answer);
       return answer.promise;
     });
@@ -506,6 +514,35 @@ describe("activateVariable", () => {
     await flush();
     h.loads[1]!.answer.resolve(session("t2m"));
     await open;
+  });
+
+  it("leaves the lock of a switch begun after a newer open to that switch", async () => {
+    const h = await opened();
+    const overtaken = h.primary.activateVariable("wind");
+    const open = h.primary.initialize();
+    await flush();
+    h.loads[1]!.answer.resolve(session("t2m"));
+    await open;
+    expect(h.page.ready).toBe(true);
+    h.spies.setVariableButtonsDisabled.mockClear();
+
+    const current = h.primary.activateVariable("wind");
+    expect(h.page.switching).toBe(true);
+    // The overtaken switch's load ends only now: it must not unlock the
+    // switch that holds the lock.
+    h.loads[0]!.answer.reject(abort());
+    await overtaken;
+    expect(h.page.switching).toBe(true);
+    expect(h.spies.setVariableButtonsDisabled).not.toHaveBeenCalledWith(false);
+    // So the rail still refuses another switch meanwhile.
+    await h.primary.activateVariable("prate");
+    expect(h.loads).toHaveLength(3);
+
+    h.loads[2]!.answer.resolve(session("wind"));
+    await current;
+    expect(h.page.switching).toBe(false);
+    expect(h.spies.setVariableButtonsDisabled).toHaveBeenLastCalledWith(false);
+    expect(h.page.activeSession?.id).toBe("wind");
   });
 
   it("does not unlock the switches on a page that is not ready", async () => {

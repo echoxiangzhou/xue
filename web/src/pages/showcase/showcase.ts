@@ -1,5 +1,5 @@
 import "../../fonts/ibm-plex-mono/ibm-plex-mono.css";
-import "../../style.css";
+import "./showcase.page.css";
 
 import { isObservationModel, type PosterDescriptor, parseBundleMetadata } from "../../data/manifest";
 import { fetchPoster, isPosterSupported } from "../../decode/poster";
@@ -17,24 +17,16 @@ import { buildPalette } from "../../render/palettes";
 import { applyPageMeta, pageUrl } from "../../site/pagemeta";
 import { dataBaseUrl, SITE_NAME } from "../../site/site";
 import { casePathname } from "../../site/sitepaths";
+import { bootPage } from "../../ui/boot";
+import { required } from "../../ui/dom";
 import { formatBytes, formatRegion, formatUtcHour } from "../../ui/format";
-import {
-  applyStaticMessages,
-  caseHref,
-  locale,
-  localeReady,
-  type MessageKey,
-  onLocaleChange,
-  shellPath,
-  t,
-} from "../../ui/i18n/i18n";
-import { mountLanguagePicker } from "../../ui/sheet";
-import { applyTheme, printOnPaper, toggleTheme } from "../../ui/theme";
+import { caseHref, locale, type MessageKey, onLocaleChange, shellPath, t } from "../../ui/i18n/i18n";
 
 /**
  * The historical showcase list.
  *
- * A separate, static page: it reads the mutable `showcase.json` catalog and
+ * A separate, static page: it reads the mutable catalog (`showcase/items.json`,
+ * else `showcase.json`: `fetchCatalog`) and
  * renders one card per case, each linking to the case's page, the ordinary
  * viewer at `/showcase/<id>` (`/ja/showcase/<id>` in Japanese). The build
  * writes each language's copy of this page with the cards already in it
@@ -46,28 +38,15 @@ import { applyTheme, printOnPaper, toggleTheme } from "../../ui/theme";
  */
 
 // The page's dictionary before its first render (`i18n.ts`).
-await localeReady;
-applyStaticMessages();
-applyTheme();
-printOnPaper();
 // Title and description stay the markup's, which the build wrote in the
 // page's language; this keeps the canonical and the hreflang set on the
-// language the page is in after a switch.
-applyPageMeta({ path: "/showcase" });
+// language the page is in after a switch. A pick in the language picker
+// re-renders the cards in place; the thumbnails, already painted, are
+// carried over rather than fetched again.
+await bootPage({ path: "/showcase", print: true });
 
-const list = document.getElementById("showcase-list") as HTMLUListElement;
-const status = document.getElementById("showcase-status") as HTMLParagraphElement;
-document.getElementById("theme-toggle")?.addEventListener("click", () => toggleTheme());
-
-// The language picker: the viewer's sheet, the viewer's rows, on this page's
-// own trigger. A pick re-renders the cards in place; the thumbnails, already
-// painted, are carried over rather than fetched again.
-const langTrigger = document.getElementById("lang-toggle");
-const langSheet = document.getElementById("lang-sheet");
-const langList = document.getElementById("lang-list");
-if (langTrigger && langSheet && langList) {
-  onLocaleChange(mountLanguagePicker(langTrigger, langSheet, langList));
-}
+const list = required<HTMLUListElement>("showcase-list");
+const status = required<HTMLParagraphElement>("showcase-status");
 
 function definition(label: string, value: string, wide = false): HTMLElement {
   const item = document.createElement("div");

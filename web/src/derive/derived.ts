@@ -16,7 +16,7 @@ import {
 } from "../app/urlstate";
 import { setupInView, type ViewState } from "../app/viewstate";
 import type { LambertDomain } from "../data/domain";
-import { gridMapFor } from "../data/gridmap";
+import { geoGrid, gridMapFor } from "../data/gridmap";
 import { setupFlowMembers } from "../data/levels";
 import {
   type BundleMetadata,
@@ -30,9 +30,9 @@ import {
 } from "../data/manifest";
 import { contourSmoothingCells } from "../data/pressure";
 import type { WindParticleLayer } from "../features/particles/particles";
-import { geoGrid } from "../features/probe/probe";
 import { type ContourStyle, ForecastLayer } from "../render/layer";
 import type { MessageKey } from "../ui/i18n/i18n";
+import type { RunEnd, RunLifetime, Scope } from "../ui/scope";
 import { DERIVED_MAX_CODE, frontPalette, inflowPalette, thermalFrontZone, warmMoistInflow } from "./composite";
 import { fireWeatherAlert, fireWeatherAlertPalette, fosbergPalette, fosbergPlane } from "./firewx";
 import { hotspotPalette, hotspots } from "./hotspot";
@@ -53,15 +53,12 @@ export interface DerivedDeps {
   readonly page: Readonly<
     Pick<
       PageState,
-      | "activeFrameIndex"
-      | "activeSession"
-      | "initializeSequence"
-      | "layersAdded"
-      | "manifest"
-      | "requestedFrameIndex"
-      | "selectedModelId"
+      "activeFrameIndex" | "activeSession" | "layersAdded" | "manifest" | "requestedFrameIndex" | "selectedModelId"
     >
   >;
+  /** The run lifetime (`scope.ts`): an input is taken up only into the run
+   * it was opened for. */
+  readonly runs: Pick<RunLifetime, "current">;
   readonly map: MaplibreMap;
   readonly slider: HTMLInputElement;
   readonly particlesToggle: HTMLButtonElement;
@@ -91,7 +88,7 @@ export interface DerivedDeps {
   readonly syncUrl: () => void;
   readonly loadVariable: (
     variableId: ForecastBundleId,
-    sequence: number,
+    run: Scope<RunEnd>,
     role: "overlay",
     member?: null,
     options?: { tier?: VariantDescriptor | null },
@@ -482,15 +479,15 @@ export function createDerived(deps: DerivedDeps) {
         deps.windLayer?.setVisible(false);
       return;
     }
-    const sequence = deps.page.initializeSequence;
+    const scope = deps.runs.current();
     const flowId = setupFlow();
     composite.flow = composite.inputs.get(flowId) ?? null;
     for (const id of new Set([FLUX_ID, WARMTH_ID, flowId])) {
       if (composite.inputs.has(id) || setupLoading.has(id) || !hasBundle(deps.page.manifest, id)) continue;
       setupLoading.add(id);
-      loadVariable(id, sequence, "overlay")
+      loadVariable(id, scope, "overlay")
         .then((session) => {
-          if (sequence !== deps.page.initializeSequence) return;
+          if (!scope.live) return;
           setupLoading.delete(id);
           composite.inputs.set(id, session);
           if (id === setupFlow()) composite.flow = session;
@@ -505,7 +502,7 @@ export function createDerived(deps: DerivedDeps) {
           }
         })
         .catch((error: unknown) => {
-          if (sequence !== deps.page.initializeSequence) return;
+          if (!scope.live) return;
           setupLoading.delete(id);
           if (error instanceof DOMException && error.name === "AbortError") return;
           console.warn(`setup input ${id} unavailable`, error);
@@ -768,7 +765,7 @@ export function createDerived(deps: DerivedDeps) {
     if (!deps.page.manifest) return;
     syncFillSuppressed();
     syncDerivedLegend();
-    const sequence = deps.page.initializeSequence;
+    const scope = deps.runs.current();
     const wanted = new Set<ForecastBundleId>();
     for (const id of DERIVED_FIRE_IDS) {
       if (view.derived[id] && fireInputsPublished(deps.page.manifest, id))
@@ -777,9 +774,9 @@ export function createDerived(deps: DerivedDeps) {
     for (const id of wanted) {
       if (fireDerived.inputs.has(id)) continue;
       const tier = fireInputTier(id);
-      loadVariable(id, sequence, "overlay", null, tier === undefined ? {} : { tier })
+      loadVariable(id, scope, "overlay", null, tier === undefined ? {} : { tier })
         .then((session) => {
-          if (sequence !== deps.page.initializeSequence) return;
+          if (!scope.live) return;
           fireDerived.inputs.set(id, session);
           refreshViewportTiles();
           const index = deps.page.activeFrameIndex ?? deps.page.requestedFrameIndex ?? Number(slider.value);
@@ -788,7 +785,7 @@ export function createDerived(deps: DerivedDeps) {
           else requestCompositeDecode(session, index);
         })
         .catch((error: unknown) => {
-          if (sequence !== deps.page.initializeSequence) return;
+          if (!scope.live) return;
           if (error instanceof DOMException && error.name === "AbortError") return;
           console.warn(`fire layer input ${id} unavailable`, error);
         });
@@ -897,13 +894,13 @@ export function createDerived(deps: DerivedDeps) {
       deps.thicknessLabels.clear();
       return;
     }
-    const sequence = deps.page.initializeSequence;
+    const scope = deps.runs.current();
     for (const id of THICKNESS_INPUTS) {
       if (thickness.inputs.has(id) || thicknessLoading.has(id)) continue;
       thicknessLoading.add(id);
-      loadVariable(id, sequence, "overlay")
+      loadVariable(id, scope, "overlay")
         .then((session) => {
-          if (sequence !== deps.page.initializeSequence) return;
+          if (!scope.live) return;
           thicknessLoading.delete(id);
           thickness.inputs.set(id, session);
           refreshViewportTiles();
@@ -913,7 +910,7 @@ export function createDerived(deps: DerivedDeps) {
           else requestCompositeDecode(session, index);
         })
         .catch((error: unknown) => {
-          if (sequence !== deps.page.initializeSequence) return;
+          if (!scope.live) return;
           thicknessLoading.delete(id);
           if (error instanceof DOMException && error.name === "AbortError") return;
           console.warn(`thickness input ${id} unavailable`, error);

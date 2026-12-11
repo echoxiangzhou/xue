@@ -1,11 +1,9 @@
 import "../../fonts/ibm-plex-mono/ibm-plex-mono.css";
-import "../../style.css";
-import "./workbench.css";
+import "./workbench.page.css";
 
 import { mountSettingsSheet } from "../../app/settingssheet";
-import { applyPageMeta } from "../../site/pagemeta";
-import { applyStaticMessages, localeReady } from "../../ui/i18n/i18n";
-import { applyTheme } from "../../ui/theme";
+import { bootPage } from "../../ui/boot";
+import { required } from "../../ui/dom";
 import { mountWorkbench } from "./page";
 
 /**
@@ -15,15 +13,12 @@ import { mountWorkbench } from "./page";
  */
 
 // The page's dictionary before its first render (`i18n.ts`).
-await localeReady;
-applyStaticMessages();
-applyTheme();
-applyPageMeta({ path: "/workbench" });
-mountWorkbench(document.getElementById("workbench") as HTMLElement);
+await bootPage({ path: "/workbench" });
+mountWorkbench(required<HTMLElement>("workbench"));
 mountSettingsSheet(
-  document.getElementById("settings-toggle")!,
-  document.getElementById("settings-sheet")!,
-  document.getElementById("settings-body")!,
-  document.getElementById("settings-languages")!,
+  required("settings-toggle"),
+  required("settings-sheet"),
+  required("settings-body"),
+  required("settings-languages"),
   { zone: true },
 );

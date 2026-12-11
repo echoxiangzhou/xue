@@ -233,6 +233,30 @@ test("initial load downloads only the selected variable's bundle", async ({ page
   expect(counters.prate).toBe(1);
 });
 
+test("the view tile keeps the globe in the column; a phone folds the rest behind its last button", async ({
+  page,
+}, testInfo) => {
+  await routeManifest(page);
+  await routeBundle(page, { tmp2m: 0, prate: 0 });
+  await page.goto("/");
+  await waitForReady(page);
+  const tile = page.locator(".maplibregl-ctrl-top-right .view-control");
+  await expect(tile.locator(".maplibregl-ctrl-globe")).toBeVisible();
+  const terrain = tile.locator(".maplibregl-ctrl-terrain");
+  const more = tile.locator(".view-control-more");
+  if (testInfo.project.name === "desktop") {
+    await expect(terrain).toBeVisible();
+    await expect(more).toBeHidden();
+    return;
+  }
+  await expect(terrain).toBeHidden();
+  await more.click();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await expect(terrain).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(terrain).toBeHidden();
+});
+
 test("stats panel opens from the map context menu and closes from the card", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop interaction coverage");
   await routeManifest(page);
@@ -823,18 +847,6 @@ test("URL entry /gfs?type=wind opens the wind layer directly", async ({ page }) 
   await expect(page).toHaveURL(/\/gfs\?type=wind/);
 });
 
-// The shell moves an old link to the dataset's path, the rest of the query
-// kept.
-test("an old ?model= link moves to the dataset's path", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await routeManifest(page);
-  await routeBundle(page);
-  await page.goto("/?model=GFS&type=wind");
-  await expect(page.locator("body")).toHaveAttribute("data-variable", "wind10m", { timeout: 20_000 });
-  await expect(page).toHaveURL(/\/gfs\?type=wind/);
-  await expect(page).not.toHaveURL(/model=/);
-});
-
 // `vorticity` is a well-formed bundle name, so the URL parser passes it
 // through rather than rejecting it — the shell is not the registry of what
 // exists. What decides is the manifest: this run does not ship it, so the
@@ -1128,14 +1140,13 @@ test("/zh/ renders the Chinese UI and the picker switches back", async ({ page }
   );
 });
 
-// An old `?lang=` link moves to its language's prefix: the same page, a
-// different dictionary and a different <html lang>.
-test("an old ?lang=ja link renders the Japanese UI under /ja/", async ({ page }) => {
+// The language's prefix: the same page, a different dictionary and a
+// different <html lang>.
+test("/ja/ renders the Japanese UI", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await routeManifest(page);
   await routeBundle(page);
-  await page.goto("/?lang=ja");
-  await expect(page).toHaveURL(/\/ja\/(\?|$)/);
+  await page.goto("/ja/");
   await expect(page.locator("html")).toHaveAttribute("lang", "ja");
   await expect(page.locator("#preload-state")).toHaveText("バンドルをすべて保持しました", { timeout: 20_000 });
   await expect(page.locator('button[data-variable="tmp2m"] small')).toHaveText("気温");

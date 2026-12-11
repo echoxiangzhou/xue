@@ -1,7 +1,6 @@
 /** Every page in every language (`/ja/hrrr`, `/showcase/<id>`): the path
- * mapping the shell and the build share, the language chooser, the
- * move of old `?lang=` / `?case=` links, and the copies
- * the build writes. */
+ * mapping the shell and the build share, the language chooser and the
+ * copies the build writes. */
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -17,16 +16,15 @@ import {
   LANGUAGE_CHOOSER,
   LOCALE_CODES,
   type Locale,
-  legacyLocaleLocation,
   localizedPath,
   relocalizePath,
   splitLocalePath,
 } from "../../web/src/site/sitepaths";
-import { LOCALES, normalizeLocale } from "../../web/src/ui/i18n/i18n";
+import { LOCALES, localeMessages, normalizeLocale } from "../../web/src/ui/i18n/i18n";
 import {
   absolutizeUrls,
   buildSitePages,
-  PAGES_REVISED,
+  PAGE_SOURCES,
   pageFileName,
   renderCasePage,
   renderShowcaseList,
@@ -103,27 +101,6 @@ describe("the language in the path", () => {
   });
 });
 
-describe("the move of an old link", () => {
-  it("moves ?lang= to the language's prefix, keeping the rest of the query", () => {
-    expect(legacyLocaleLocation("/", "?lang=ja")).toBe("/ja/");
-    expect(legacyLocaleLocation("/showcase", "?lang=zh-TW")).toBe("/zh-hant/showcase");
-    expect(legacyLocaleLocation("/compare", "?lat=1&lang=en&lon=2")).toBe("/compare?lat=1&lon=2");
-    expect(legacyLocaleLocation("/ja/hrrr", "?lang=de&type=wind")).toBe("/de/hrrr?type=wind");
-    // A tag naming no locale is dropped; the page keeps its language.
-    expect(legacyLocaleLocation("/ko/compare", "?lang=klingon")).toBe("/ko/compare");
-  });
-
-  it("moves /?case= to the case's page", () => {
-    expect(legacyLocaleLocation("/", "?case=ida-2021&type=radar")).toBe("/showcase/ida-2021?type=radar");
-    expect(legacyLocaleLocation("/index.html", "?case=ida-2021&lang=zh")).toBe("/zh/showcase/ida-2021");
-    // Not a slug: the parameter goes, the home stays.
-    expect(legacyLocaleLocation("/", "?case=..%2Fx")).toBe("/");
-    // Only the home read it.
-    expect(legacyLocaleLocation("/hrrr", "?case=ida-2021")).toBeNull();
-    expect(legacyLocaleLocation("/", "?type=wind")).toBeNull();
-  });
-});
-
 describe("the language chooser", () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -168,11 +145,10 @@ describe("the language chooser", () => {
     }
   });
 
-  it("leaves a crawler, an English reader, a prefixed page and an old ?lang= link alone", () => {
+  it("leaves a crawler, an English reader and a prefixed page alone", () => {
     expect(choose("/", ["ja"], null, "Mozilla/5.0 (compatible; Googlebot/2.1)")).toBeNull();
     expect(choose("/", ["en-US"])).toBeNull();
     expect(choose("/ja/hrrr", ["de"])).toBeNull();
-    expect(choose("/?lang=en", ["ja"])).toBeNull();
   });
 });
 
@@ -215,23 +191,93 @@ describe("a page's copy in a language", () => {
         (name) => [name, page(name)],
       ),
     );
-    const site = buildSitePages({ built, models: [{ id: "hrrr" }], cases: [GUADALUPE], catalogDay: "2026-10-28" });
+    // Dated by the files each page is made from, through a stand-in for git.
+    const days: Record<string, string> = {
+      "web/index.html": "2026-11-20",
+      "web/compare.html": "2026-11-02",
+      "xuebuild/stac_prose.json": "2026-11-26",
+      "web/showcase.html": "2026-11-03",
+    };
+    const asked: string[][] = [];
+    const revised = (paths: readonly string[]) => {
+      asked.push([...paths]);
+      const found = paths.map((path) => days[path]).filter((day) => day !== undefined);
+      return found.length === 0 ? null : found.sort().at(-1)!;
+    };
+    const site = buildSitePages({
+      built,
+      models: [{ id: "hrrr" }],
+      cases: [GUADALUPE],
+      catalogDay: "2026-10-28",
+      revised,
+    });
     // Home, one dataset, the list, one case, five other pages.
     expect(site.files).toHaveLength(LOCALES.length * 9);
     expect(new Set(site.files.map((file) => file.fileName)).size).toBe(site.files.length);
     expect(site.urls).toContain(`${SITE_ORIGIN}/ne/showcase/guadalupe-2025`);
     expect(site.urls.some((url) => /[?&](lang|case)=/.test(url))).toBe(false);
-    // The later of the catalog's day and the pages' own revision.
-    expect(site.lastmod[`${SITE_ORIGIN}/showcase/guadalupe-2025`]).toBe(PAGES_REVISED);
-    expect(site.lastmod[`${SITE_ORIGIN}/ja/hrrr`]).toBe(PAGES_REVISED);
-    const later = buildSitePages({ built, models: [], cases: [GUADALUPE], catalogDay: "2099-01-01" });
+    expect(asked).toContainEqual(PAGE_SOURCES.model);
+    expect(asked).toContainEqual(PAGE_SOURCES.showcase);
+    expect(site.lastmod[`${SITE_ORIGIN}/ja/hrrr`]).toBe("2026-11-26");
+    expect(site.lastmod[`${SITE_ORIGIN}/`]).toBe("2026-11-20");
+    expect(site.lastmod[`${SITE_ORIGIN}/de/compare`]).toBe("2026-11-02");
+    // No history for a page's files: no date rather than a guessed one.
+    expect(site.lastmod[`${SITE_ORIGIN}/metrics`]).toBeUndefined();
+    // A case's page: the later of the catalog's day and its files'.
+    expect(site.lastmod[`${SITE_ORIGIN}/showcase/guadalupe-2025`]).toBe("2026-11-20");
+    expect(site.lastmod[`${SITE_ORIGIN}/showcase`]).toBe("2026-11-20");
+    const later = buildSitePages({ built, models: [], cases: [GUADALUPE], catalogDay: "2099-01-01", revised });
     expect(later.lastmod[`${SITE_ORIGIN}/showcase/guadalupe-2025`]).toBe("2099-01-01");
+    const noHistory = buildSitePages({
+      built,
+      models: [{ id: "hrrr" }],
+      cases: [GUADALUPE],
+      catalogDay: "2026-10-28",
+      revised: () => null,
+    });
+    expect(noHistory.lastmod[`${SITE_ORIGIN}/showcase/guadalupe-2025`]).toBe("2026-10-28");
+    expect(noHistory.lastmod[`${SITE_ORIGIN}/hrrr`]).toBeUndefined();
     const compare = site.files.find((file) => file.fileName === "de/compare.html")!.source;
     expect(compare).toContain("<title>Vorhersagen vergleichen · Xue</title>");
     const source = (name: string) => site.files.find((file) => file.fileName === name)!.source;
     expect(source("ja/index.html")).toContain("<title>Xue · リアルタイムの気象モデル・レーダー・衛星</title>");
     expect(source("ja/hrrr.html")).toContain("<title>HRRR リアルタイム予報図 · Xue</title>");
     expect(source("ko/api.html")).toContain("<title>API 콘솔 · Xue</title>");
+  });
+
+  it("gives the social card and the JSON-LD the title and description of its language", () => {
+    const site = buildSitePages({
+      built: Object.fromEntries(
+        [
+          "index.html",
+          "showcase.html",
+          "compare.html",
+          "metrics.html",
+          "typhoon.html",
+          "workbench.html",
+          "api.html",
+        ].map((name) => [name, page(name)]),
+      ),
+      models: [],
+      cases: [],
+      catalogDay: null,
+      revised: () => null,
+    });
+    const html = site.files.find((file) => file.fileName === "ja/compare.html")!.source;
+    const ja = localeMessages("ja");
+    const meta = (pattern: RegExp) => html.match(pattern)?.[1];
+    expect(meta(/<meta name="description"[^>]*\scontent="([^"]*)"/)).toBe(ja.compareMetaDescription);
+    expect(meta(/<meta property="og:description" content="([^"]*)"/)).toBe(ja.compareMetaDescription);
+    expect(meta(/<meta name="twitter:description" content="([^"]*)"/)).toBe(ja.compareMetaDescription);
+    expect(meta(/<meta property="og:title" content="([^"]*)"/)).toBe(`${ja.compareTitle} · Xue`);
+    // The meta keeps its key for the shell's language switch.
+    expect(html).toContain('data-i18n-content="compareMetaDescription"');
+    const ld = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)![1]!);
+    expect(ld).toMatchObject({
+      url: `${SITE_ORIGIN}/ja/compare`,
+      name: `${ja.compareTitle} · Xue`,
+      description: ja.compareMetaDescription,
+    });
   });
 });
 
@@ -345,6 +391,10 @@ describe("the case list", () => {
     expect(html).toContain('<a href="/ja/showcase/guadalupe-2025"');
     expect(html).toMatch(/<p id="showcase-status"[^>]* hidden>/);
     expect(html).toContain('<script type="application/ld+json" id="showcase-cases">');
+    const list = JSON.parse(
+      html.match(/<script type="application\/ld\+json" id="showcase-cases">(.*?)<\/script>/)![1]!,
+    );
+    expect(list.name).toBe(`${localeMessages("ja").showcaseHeading} · Xue`);
     expect(html).toContain(`<link rel="canonical" href="${SITE_ORIGIN}/ja/showcase" />`);
   });
 });

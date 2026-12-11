@@ -1,3 +1,5 @@
+import "./agentdrawer.css";
+
 /**
  * Collapsible right-side AI Agent drawer for weather & ocean analysis
  * and interactive map copilot control.

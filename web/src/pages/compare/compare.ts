@@ -1,21 +1,25 @@
 import "../../fonts/ibm-plex-mono/ibm-plex-mono.css";
-import "../../style.css";
+import "./compare.page.css";
 
+import { fetchErrorText } from "../../app/errortext";
 import { geoGrid, gridMapFor } from "../../data/gridmap";
 import { vectorMaxMagnitude } from "../../data/levels";
 import { FORECAST_MODELS, type ForecastBundleId, type ForecastModelId, type LoadedManifest } from "../../data/manifest";
 import { variableSpec } from "../../data/variables";
+import { PlaceField, placePoint } from "../../map/placefield";
 import { fetchAirportIndex, fetchAirportStation } from "../../products/stations/fetch";
 import { nearestAirport } from "../../products/stations/nearest";
 import { cloudCoverPercent } from "../../products/stations/observations";
 import type { AirportStationHistory, Metar } from "../../products/stations/schema";
-import { buildPalette, precipitationColor } from "../../render/palettes";
+import { buildWindSpeedPalette, precipitationColor, rampLookup } from "../../render/palettes";
 import { applyPageMeta } from "../../site/pagemeta";
 import { dataBaseUrl } from "../../site/site";
+import { bootPage } from "../../ui/boot";
+import { required } from "../../ui/dom";
+import { escapes } from "../../ui/escapestack";
 import { formatPointDegrees, formatUtcHour } from "../../ui/format";
-import { applyStaticMessages, intlLocale, localeReady, onLocaleChange, shellPath, t } from "../../ui/i18n/i18n";
-import { mountLanguagePicker } from "../../ui/sheet";
-import { applyTheme, onThemeChange, printOnPaper, toggleTheme } from "../../ui/theme";
+import { applyStaticMessages, intlLocale, onLocaleChange, shellPath, t } from "../../ui/i18n/i18n";
+import { onThemeChange } from "../../ui/theme";
 import { browserZone } from "../../ui/timezone";
 import {
   convertPrecipitation,
@@ -72,11 +76,7 @@ import {
  */
 
 // The page's dictionary before its first render (`i18n.ts`).
-await localeReady;
-applyStaticMessages();
-applyTheme();
-printOnPaper();
-applyPageMeta({ path: "/compare" });
+await bootPage({ path: "/compare", print: true });
 
 // ---------------------------------------------------------------------------
 // The fields the page can compare, in row order. Each names the bundle a
@@ -201,27 +201,19 @@ let scrolledToNow = false;
 // ---------------------------------------------------------------------------
 // The DOM.
 
-const controls = document.getElementById("compare-controls") as HTMLFormElement;
-const latInput = document.getElementById("compare-lat") as HTMLInputElement;
-const lonInput = document.getElementById("compare-lon") as HTMLInputElement;
-const locateButton = document.getElementById("compare-locate") as HTMLButtonElement;
-const spanGroup = document.getElementById("compare-spans") as HTMLDivElement;
-const fieldGroup = document.getElementById("compare-fields") as HTMLDivElement;
-const status = document.getElementById("compare-status") as HTMLParagraphElement;
-const scroll = document.getElementById("compare-scroll") as HTMLDivElement;
-const blocks = document.getElementById("compare-blocks") as HTMLDivElement;
-const hiddenSection = document.getElementById("compare-hidden") as HTMLElement;
-const hiddenList = document.getElementById("compare-hidden-list") as HTMLUListElement;
-const mapLink = document.getElementById("compare-map-link") as HTMLAnchorElement;
-
-document.getElementById("theme-toggle")?.addEventListener("click", () => toggleTheme());
-
-const langTrigger = document.getElementById("lang-toggle");
-const langSheet = document.getElementById("lang-sheet");
-const langList = document.getElementById("lang-list");
-if (langTrigger && langSheet && langList) {
-  onLocaleChange(mountLanguagePicker(langTrigger, langSheet, langList));
-}
+const controls = required<HTMLFormElement>("compare-controls");
+const latInput = required<HTMLInputElement>("compare-lat");
+const lonInput = required<HTMLInputElement>("compare-lon");
+const placeBox = required<HTMLDivElement>("compare-place");
+const locateButton = required<HTMLButtonElement>("compare-locate");
+const spanGroup = required<HTMLDivElement>("compare-spans");
+const fieldGroup = required<HTMLDivElement>("compare-fields");
+const status = required<HTMLParagraphElement>("compare-status");
+const scroll = required<HTMLDivElement>("compare-scroll");
+const blocks = required<HTMLDivElement>("compare-blocks");
+const hiddenSection = required<HTMLElement>("compare-hidden");
+const hiddenList = required<HTMLUListElement>("compare-hidden-list");
+const mapLink = required<HTMLAnchorElement>("compare-map-link");
 
 function say(text: string | null, error = false): void {
   status.hidden = text === null;
@@ -271,38 +263,48 @@ function fieldCode(field: FieldId): string {
 // Tints: the viewer's own palette for the field, at an ink-light alpha, so
 // a warm afternoon reads in the map's orange and heavy rain in its blue.
 
-const paletteCache = new WeakMap<PointSeries, Uint8Array>();
+//
+// Coloured by value, never by code: a model's series may hold bytes or a
+// series store's sixteen-bit codes, and the same reading is one colour.
 
-function paletteOf(series: PointSeries): Uint8Array {
-  let palette = paletteCache.get(series);
-  if (!palette) {
-    palette = buildPalette(series.variables[0]!, series.identity?.identity ?? null);
-    paletteCache.set(series, palette);
+type Ramp = (value: number) => ArrayLike<number>;
+
+const rampCache = new WeakMap<PointSeries, Ramp>();
+
+function rampOf(field: FieldId, series: PointSeries): Ramp {
+  let ramp = rampCache.get(series);
+  if (!ramp) {
+    const identity = series.identity?.identity ?? null;
+    if (field === "wind10m") {
+      // A vector's ramp is over its magnitude, which no component has.
+      const max = vectorMaxMagnitude(identity?.family ?? "wind", identity?.level ?? null);
+      const palette = buildWindSpeedPalette(max);
+      ramp = (value) => {
+        const at = Math.max(0, Math.min(255, Math.round((255 * value) / max))) * 4;
+        return palette.subarray(at, at + 4);
+      };
+    } else {
+      ramp = rampLookup(series.variables[0]!, identity);
+    }
+    rampCache.set(series, ramp);
   }
-  return palette;
-}
-
-function rgba(palette: Uint8Array, index: number, alpha: number): string {
-  const at = Math.max(0, Math.min(255, index)) * 4;
-  return `rgba(${palette[at]}, ${palette[at + 1]}, ${palette[at + 2]}, ${alpha})`;
+  return ramp;
 }
 
 const TINT_ALPHA = 0.34;
 
-function tintFor(field: FieldId, series: PointSeries, frame: number, value: number | null): string | null {
+function tint(color: ArrayLike<number>): string {
+  return `rgba(${color[0]}, ${color[1]}, ${color[2]}, ${TINT_ALPHA})`;
+}
+
+function tintFor(field: FieldId, series: PointSeries, value: number | null): string | null {
   if (value === null) return null;
   if (field === "prate") {
     if (value < 0.05) return null;
-    const [r, g, b] = precipitationColor(value);
-    return `rgba(${r}, ${g}, ${b}, ${TINT_ALPHA})`;
-  }
-  if (field === "wind10m" || field === "gust") {
-    const identity = series.identity?.identity ?? null;
-    const max = field === "gust" ? 40 : vectorMaxMagnitude(identity?.family ?? "wind", identity?.level ?? null);
-    return rgba(paletteOf(series), Math.round((255 * value) / max), TINT_ALPHA);
+    return tint(precipitationColor(value));
   }
   if (field === "prmsl") return null;
-  return rgba(paletteOf(series), series.codes[0]![frame]!, TINT_ALPHA);
+  return tint(rampOf(field, series)(value));
 }
 
 // ---------------------------------------------------------------------------
@@ -513,12 +515,7 @@ function modelBlock(result: ModelResult, ax: Axis, zone: string): HTMLElement {
     const cells = layoutFrames(ax, series.validTimesMs).map((frame) => {
       const raw = values[frame.index] ?? null;
       const value = raw === null ? null : variableDisplayValue(series.variables[0]!, raw);
-      return cell(
-        frame,
-        formatCell(field, value),
-        tintFor(field, series, frame.index, raw),
-        directions[frame.index] ?? null,
-      );
+      return cell(frame, formatCell(field, value), tintFor(field, series, raw), directions[frame.index] ?? null);
     });
     grid.append(row(`cmp-field cmp-${field}`, fieldLabelNode(field, unit), cells, ax.widthPx));
   }
@@ -722,7 +719,7 @@ async function load(): Promise<void> {
       try {
         result.run = await fetchModelRun(dataBaseUrl(), id);
       } catch (error) {
-        result.error = error instanceof Error ? error.message : String(error);
+        result.error = fetchErrorText(error) ?? (error instanceof Error ? error.message : String(error));
       }
     }),
   );
@@ -763,6 +760,9 @@ controls.addEventListener("submit", (event) => {
   event.preventDefault();
   const latitude = Number(latInput.value);
   const longitude = Number(lonInput.value);
+  // The place named is not where the page reads any more; a choice of one
+  // writes its name back.
+  place.input.value = "";
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
   if (latitude === state.latitude && longitude === state.longitude) return;
   state = {
@@ -775,6 +775,26 @@ controls.addEventListener("submit", (event) => {
   void load();
 });
 for (const input of [latInput, lonInput]) input.addEventListener("change", () => controls.requestSubmit());
+
+/** The place search: a suggestion's point goes through the coordinate
+ * fields, as the reader's position does. */
+const place = new PlaceField((hit) => {
+  const [longitude, latitude] = placePoint(hit);
+  latInput.value = latitude.toFixed(2);
+  lonInput.value = longitude.toFixed(2);
+  controls.requestSubmit();
+  place.input.value = hit.name;
+});
+placeBox.append(place.input, place.list);
+const placeSurface = { isOpen: () => place.list.childElementCount > 0, close: () => place.dismiss() };
+place.input.addEventListener("focus", () => {
+  escapes.opened(placeSurface);
+  place.load();
+});
+place.input.addEventListener("blur", () => {
+  escapes.forget(placeSurface);
+  place.dismiss();
+});
 
 locateButton.addEventListener("click", () => {
   if (!navigator.geolocation) {

@@ -32,7 +32,7 @@ from typing import Any
 
 from .. import __version__
 from ..errors import DownloadError, XueError
-from ..fetch import _http_error_code, _request
+from ..http import http_error_code, request
 from ..pointproduct import iso_z, write_bytes_atomic
 from .schema import raw_directory, round_name
 
@@ -141,20 +141,28 @@ def _get(url: str, *, modified_since: str | None = None, timeout: float = 60) ->
     if modified_since:
         headers["If-Modified-Since"] = modified_since
     _pace()
-    try:
-        response = _request(url, headers=headers, timeout=timeout, attempts=3, max_elapsed=90)
-    except DownloadError as exc:
-        if _http_error_code(exc) == 304:
-            return None, modified_since
-        raise
-    with response:
+
+    def consume(response: Any) -> tuple[int | None, bytes | None, str | None]:
         status = getattr(response, "status", None)
         if status == 304:
-            return None, modified_since
+            return status, None, None
         if status != 200:
             raise DownloadError(f"expected HTTP 200 for {url}, received {status}")
         body = response.read()
         last_modified = response.headers.get("Last-Modified") if hasattr(response, "headers") else None
+        return status, body, last_modified
+
+    try:
+        status, body, last_modified = request(
+            url, headers=headers, timeout=timeout, attempts=3, max_elapsed=90, consume=consume
+        )
+    except DownloadError as exc:
+        if http_error_code(exc) == 304:
+            return None, modified_since
+        raise
+    if status == 304:
+        return None, modified_since
+    assert body is not None
     if url.endswith(".gz"):
         try:
             body = gzip.decompress(body)

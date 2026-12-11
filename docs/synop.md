@@ -4,7 +4,7 @@ In the viewer: the stations over the map with `?stations=syn` ([`/gfs?type=temp&
 
 A weather station's record is a short table of numbers every ten minutes
 to every hour. A national network is a few hundred to a few thousand such
-stations, a few megabytes a day — not a raster — so surface stations are a
+stations, a few megabytes a day of point records, so surface stations are a
 point product published beside the runs, the airports (`docs/airport.md`)
 and the soundings (`docs/sounding.md`). `synop` is the name for surface
 weather observations in general, not only the WMO FM-12 SYNOP code: each
@@ -17,72 +17,49 @@ normative description of that product, index schema v2.
 
 ## 1. Delivery
 
-Everything is a static file under the data root, beside the run pointers
-and the other point products' pointers.
+The product is delivered by the
+[point product contract](README.md#point-product-delivery). Its pointer is
+`latest-synop.json`:
 
-- `latest-synop.json` is the one mutable object. Request it with
-  `Cache-Control: no-cache` (in a browser, `fetch(url, {cache: "no-cache"})`):
-  without it a browser cache may answer with a pointer up to four hours
-  old. It names the newest round's directory and the index inside it:
+```json
+{"schemaVersion": 1, "product": "synop", "issued": "2026-10-05T00:10:00Z",
+ "path": "synop/2026/10/05/synop.202610050010/index.json", "byteLength": 4312, "crc32": "1c0ffee5"}
+```
 
-  ```json
-  {"schemaVersion": 1, "product": "synop", "issued": "2026-10-05T00:10:00Z",
-   "path": "synop/2026/10/05/synop.202610050010/index.json", "byteLength": 4312, "crc32": "1c0ffee5"}
-  ```
+The pointer's `schemaVersion` stays 1; the index's is §4's.
 
-  `path` is relative to the pointer and always
-  `synop/<YYYY>/<MM>/<DD>/synop.<round>/index.json`, the date being the
-  round's. A pointer written before that layout names the flat
-  `synop.<round>/index.json`, and a reader accepts both. `byteLength` and `crc32` (zlib CRC32 of the
-  file's bytes, eight lowercase hex digits) are the index's, so it can be
-  requested as `<path>?v=<crc32>` through an immutable cache. The
-  pointer's `schemaVersion` is its own and stays 1; the index's is §4's.
-- `synop/<YYYY>/<MM>/<DD>/synop.<YYYYMMDDHHMM>/` is one immutable
-  directory per round, filed under its UTC day so the data root does not
-  carry a prefix per round: the UTC minute the product was aggregated at, always a multiple of ten. It holds
-  `index.json` (§4), per network a `<network>.stations.json` (§5) and a
-  `<network>.jsonl` (§6), and `item.json`, the round's STAC Item
-  (`docs/stac.md` §"Point products"). Nothing in it changes once the
-  pointer names it. Each round carries the whole window and lives three
-  hours (`make prune-r2-synop`, `SYNOP_KEEP=18`).
-- Paths inside `index.json` are file names beside it; request each as
-  `<name>?v=<crc32>` with the CRC the index carries.
+- An issue is a round, filed in the day tree:
+  `synop/<YYYY>/<MM>/<DD>/synop.<YYYYMMDDHHMM>/`, the UTC minute the
+  product was aggregated at, always a multiple of ten.
+- The directory holds `index.json` (§4), per network a
+  `<network>.stations.json` (§5) and a `<network>.jsonl` (§6), and
+  `item.json`.
+- Each round carries the whole window and is kept three hours.
 
 Three ways to read a network:
 
 - **A map.** Fetch the index, then the stations file of each network to
   be shown: every station's position and current values, a few hundred
   kilobytes for a thousand stations.
-- **One station.** Take the station's row in its network's stations file,
-  which ends in the byte `offset` and `length` of its line in the
-  network's `.jsonl`, and issue
-  `GET <round directory>/<network>.jsonl?v=<crc32>` with
-  `Range: bytes=<offset>-<offset + length - 1>`. The bytes are that
-  station's JSON object exactly, without the newline, so they parse on
-  their own.
+- **One station.** The station's row in its network's stations file ends
+  in the `offset` and `length` of its line in the network's
+  `<network>.jsonl`, read by range.
 - **A whole network.** Fetch `<network>.jsonl` and read it line by line:
   one station per line, sorted by id.
 
-The publisher builds every ten minutes (`publish-synop.yml`). Each network
-is asked for what it holds after its newest time in the previous round's
-index, so a network that was unreachable catches up, on its next answer,
-as far back as its own retention reaches. A network that fails is recorded
-(§7) and keeps its history; the round publishes with the rest. The pointer
-is withheld only when *no* network's observations arrived, in which case
-the previous round stays live. A round the pointer already names is
-finished; the workflow's `force` input is the manual rebuild.
+Each network is asked for what it holds after its newest time in the
+previous round's index, so a network that was unreachable catches up, on
+its next answer, as far back as its own retention reaches. A network that
+fails is recorded (§7) and keeps its history; the round publishes with
+the rest. The pointer is withheld only when *no* network's observations
+arrived.
 
 Upload order is every `<network>.jsonl`, then every
 `<network>.stations.json`, then `index.json` and `item.json`, and the
-pointer last, once R2 reports the size of every file (`make
-upload-r2-synop`). `make live-synop-index` pulls the live index and both
-files of every network, checking each against the CRC32 the index states.
+pointer last.
 
-Deployment is one-sided: the product is new files under a new pointer, so
-a shell that does not know it never asks for it. A new network is a new
-entry in the index and two new files, which a reader of this schema admits
-(§8); an index `schemaVersion` bump follows the runs' rule (ship the
-shell first).
+A new network is a new entry in the index and two new files, which a
+reader of this schema admits (§8).
 
 ## 2. Elements and units
 
@@ -127,7 +104,7 @@ the adapter. The index lists them in this order (`elements`):
   differ between networks, so two networks' values are not comparable
   without the offsets §9 gives. The range admits the largest tidal
   ranges on Earth above such a datum.
-- Times in the network files are **epoch seconds, UTC**; times in the
+- Times in the network files are epoch seconds, UTC; times in the
   index and the stations files are ISO 8601 UTC with a `Z` suffix.
 - Positions are decimal degrees to four places; `elev` is metres above
   sea level of the ground at the station, from the network's station
@@ -253,7 +230,7 @@ The shape is [`schemas/synop-stations.schema.json`](schemas/synop-stations.schem
   station, `2` a single-purpose gauge: one that measures precipitation
   alone, or the tide alone. `name` is the
   station's name in Latin script, or `null`. `obsTime` is the station's
-  newest time. The element values are the station's **current** values:
+  newest time. The element values are the station's current values:
   for each element, its newest non-null value no more than an hour before
   `obsTime` — some elements arrive less often than the station reports
   (AMeDAS sends Mt. Fuji's humidity and pressure on the hour only) —
@@ -303,19 +280,18 @@ object below followed by `\n`:
   is, and a line with nothing to add has no `qc`. An element can have a
   `qc` column and no `obs` column (suspended all day).
 
-A station's window is a merge, not a snapshot. Each round lays the
-network's new observations over the previous round's file keyed by
-(station, time) — a network that revises a value is believed — and drops
-what is older than 24 hours before the round. For most networks a new
-report replaces the old one at that time whole. A network whose report
-for one time arrives in pieces — several messages, several files, several
-rounds (`dwd`, `hko`) — is merged element by element instead: a value the
-new piece carries replaces the old one, and an element it leaves out keeps
-what an earlier piece said. A station that did not report keeps its
-history; one with nothing left in the window leaves the files until it
-reports again. Station metadata comes from the network's current table
-each round (for `dwd`, the reports themselves). A network with no station
-left is not listed.
+Each round merges the network's new observations into the previous round's
+file keyed by (station, time), so a value the network revises takes the
+revised value, and drops what is older than 24 hours before the round. For
+most networks a new report replaces the old one at that time whole. A
+network whose report for one time arrives in pieces — several messages,
+several files, several rounds (`dwd`, `hko`) — is merged element by
+element instead: a value the new piece carries replaces the old one, and
+an element it leaves out keeps what an earlier piece said. A station that
+did not report keeps its history; one with nothing left in the window
+leaves the files until it reports again. Station metadata comes from the
+network's current table each round (for `dwd`, the reports themselves). A
+network with no station left is not listed.
 
 ## 7. `sources[]`
 
@@ -372,6 +348,17 @@ at the switch is one, and the first v2 round merges onto its network
 files.
 
 ## 9. Networks
+
+The stations this document names, at the positions of the published
+`<network>.stations.json` files of 2026-12-09 07:40Z:
+
+```map {caption="Example stations of the amedas, dwd and hko networks" height="320px"}
+- {name: "Mt. Fuji", lat: 35.36, lng: 138.7267, text: "amedas:50066, 3775 m", link: "https://xue.ringsaturn.me/gfs?type=temp&stations=syn#map=9/35.36/138.7267"}
+- {name: "Lindenberg", lat: 52.2085, lng: 14.118, text: "dwd:10393, 97.7 m", link: "https://xue.ringsaturn.me/gfs?type=temp&stations=syn#map=9/52.2085/14.118"}
+- {name: "Neuruppin-Alt Ruppin", lat: 52.9437, lng: 12.8518, text: "dwd:10271, 49.8 m", link: "https://xue.ringsaturn.me/gfs?type=temp&stations=syn#map=9/52.9437/12.8518"}
+- {name: "Hong Kong Observatory", lat: 22.3019, lng: 114.1742, text: "hko:HKO, 32 m", link: "https://xue.ringsaturn.me/gfs?type=temp&stations=syn#map=9/22.3019/114.1742"}
+- {name: "Hong Kong International Airport", lat: 22.3094, lng: 113.9219, text: "hko:HKA, 6 m", link: "https://xue.ringsaturn.me/gfs?type=temp&stations=syn#map=9/22.3094/113.9219"}
+```
 
 ### 9.1 `amedas` — JMA AMeDAS
 
@@ -470,7 +457,7 @@ summary. One station at one time is therefore spread over several
 subsets, in different batches and different rounds — the reason the
 network is merged element by element. Within a round, the subsets of one
 station and time are merged the same way; where two carry the same
-element, the gust over the shorter period wins, then the ten-minute MOR
+element, the gust over the shorter period is kept, then the ten-minute MOR
 over the observer's visibility, then the later subset.
 
 Reading. Values are picked by their BUFR key *and* the `timePeriod` or

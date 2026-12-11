@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F3EFE6" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000" />
-    <meta name="description" data-i18n-content="compareMetaDescription" content="Compare GFS, ECMWF, AIFS, IFS HRES and HRRR forecasts at one point, hour by hour, against the nearest airport's METAR reports." />
+    <meta name="description" data-i18n-content="compareMetaDescription" content="Compare GFS, ECMWF, AIFS and HRRR forecasts at one point, hour by hour, against the nearest airport's METAR reports." />
     <title>Compare forecasts</title>
 
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -24,6 +24,7 @@
     <link rel="alternate" hreflang="en" href="http://10.16.202.38:8091/compare" />
     <link rel="alternate" hreflang="zh-CN" href="http://10.16.202.38:8091/zh/compare" />
     <link rel="alternate" hreflang="zh-TW" href="http://10.16.202.38:8091/zh-hant/compare" />
+    <link rel="preconnect" href="https://dataset.ringsaturn.me" crossorigin />
 
     <!-- Settled before the first paint; see the note in index.html. -->
     <script>
@@ -42,17 +43,17 @@
     <!-- Social cards are scraped from the static markup, before the i18n
          pass runs, so they stay in English like the pre-JS fallback copy. -->
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Weather" />
+    <meta property="og:site_name" content="Xue" />
     <meta property="og:url" content="http://10.16.202.38:8091/compare" />
     <meta property="og:title" content="Compare forecasts" />
-    <meta property="og:description" content="Compare GFS, ECMWF, AIFS, IFS HRES and HRRR forecasts at one point, hour by hour, against the nearest airport's METAR reports." />
+    <meta property="og:description" content="Compare GFS, ECMWF, AIFS and HRRR forecasts at one point, hour by hour, against the nearest airport's METAR reports." />
     <meta property="og:image" content="http://10.16.202.38:8091/og-image.jpg" />
     <meta property="og:image:type" content="image/jpeg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Compare forecasts" />
-    <meta name="twitter:description" content="Compare GFS, ECMWF, AIFS, IFS HRES and HRRR forecasts at one point, hour by hour, against the nearest airport's METAR reports." />
+    <meta name="twitter:description" content="Compare GFS, ECMWF, AIFS and HRRR forecasts at one point, hour by hour, against the nearest airport's METAR reports." />
     <meta name="twitter:image" content="http://10.16.202.38:8091/og-image.jpg" />
 
     <script type="application/ld+json">
@@ -62,8 +63,8 @@
         "@id": "http://10.16.202.38:8091/compare",
         "url": "http://10.16.202.38:8091/compare",
         "name": "Compare forecasts",
-        "description": "Compare GFS, ECMWF, AIFS, IFS HRES and HRRR forecasts at one point, hour by hour, against the nearest airport's METAR reports.",
-        "isPartOf": { "@type": "WebSite", "@id": "http://10.16.202.38:8091/#website", "url": "http://10.16.202.38:8091/", "name": "Weather" }
+        "description": "Compare GFS, ECMWF, AIFS and HRRR forecasts at one point, hour by hour, against the nearest airport's METAR reports.",
+        "isPartOf": { "@type": "WebSite", "@id": "http://10.16.202.38:8091/#website", "url": "http://10.16.202.38:8091/", "name": "Xue" }
       }
     </script>
   </head>
@@ -106,6 +107,10 @@
            page, mirrored in the query string by compare.ts. -->
       <form class="compare-controls" id="compare-controls">
         <div class="compare-point">
+          <!-- The place search's field (map/placefield.ts) is put in here. -->
+          <div class="compare-place" id="compare-place">
+            <span data-i18n="placeSearchAria" aria-hidden="true">Find a place</span>
+          </div>
           <label class="compare-field">
             <span data-i18n="compareLatitude">Latitude</span>
             <input id="compare-lat" name="lat" type="number" inputmode="decimal" step="0.01" min="-90" max="90" required />
@@ -139,11 +144,11 @@
       </p>
 
       <footer class="source-note">
+        <a href="https://github.com/ringsaturn/xue" target="_blank" rel="noreferrer">GitHub</a>.
         Data: <a href="https://registry.opendata.aws/noaa-gfs-bdp-pds/" target="_blank" rel="noreferrer">NOAA GFS</a>,
         <a href="https://registry.opendata.aws/noaa-hrrr-pds/" target="_blank" rel="noreferrer">NOAA HRRR</a>;
         contains modified <a href="https://www.ecmwf.int/en/forecasts/datasets/open-data" target="_blank" rel="noreferrer">ECMWF Open Data</a>
         (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>);
-        IFS HRES via <a href="https://open-meteo.com" target="_blank" rel="noreferrer">Open-Meteo</a>;
         METAR: <a href="https://aviationweather.gov" target="_blank" rel="noreferrer">NOAA AWC</a>.
       </footer>
 

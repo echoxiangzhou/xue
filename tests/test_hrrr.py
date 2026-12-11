@@ -45,12 +45,14 @@ from xuebuild.binconvert import _extract_planes, _grid_relative_vectors
 from xuebuild.bundles import VECTOR_BUNDLES
 from xuebuild.discover import published_bundle_ids
 from xuebuild.errors import ConversionError, DownloadError
-from xuebuild.fetch import (
+from xuebuild.fetch.noaa import (
     HRRR_BASE_URLS,
-    _download_hrrr_payload,
+    download_hrrr_payload,
+    hrrr_object_url,
+)
+from xuebuild.fetch.runs import (
     _run_is_complete,
     floor_to_cycle,
-    hrrr_object_url,
     model_object_url,
     parse_run,
     resolve_run,
@@ -112,10 +114,10 @@ class SourceRegistryTests(unittest.TestCase):
         self.assertTrue(HRRR.grid_relative_winds)
         self.assertEqual(HRRR.production_grid, (1799, 1059))
         self.assertEqual(HRRR.tile, (64, 64))
-        # The global models keep their six-hourly cycles and 240-hour axes.
-        for model in ("gfs", "ecmwf", "sflux"):
+        # The global models keep their six-hourly cycles and whole axes.
+        for model, hours in (("gfs", 384), ("sflux", 384), ("ecmwf", 360)):
             self.assertEqual(source_spec(model).cycle_hours, 6, model)
-            self.assertEqual(source_spec(model).horizon_hours, 240, model)
+            self.assertEqual(source_spec(model).horizon_hours, hours, model)
             self.assertFalse(source_spec(model).grid_relative_winds, model)
 
     def test_published_bundles(self) -> None:
@@ -176,7 +178,7 @@ class CycleTests(unittest.TestCase):
             self.assertEqual(HRRR.forecast_hours(5, cycle=cycle), list(range(6)), cycle)
         # A source without long cycles is unchanged whatever the cycle.
         with self.assertRaises(DownloadError):
-            source_spec("gfs").forecast_hours(243, cycle=0)
+            source_spec("gfs").forecast_hours(387, cycle=0)
 
     def test_a_named_synoptic_run_resolves_to_f048(self) -> None:
         probed: list[str] = []
@@ -258,21 +260,21 @@ class MirrorFallbackTests(unittest.TestCase):
             return HRRR_F01_IDX
 
         with (
-            mock.patch("xuebuild.fetch.fetch_text", fetch_text),
-            mock.patch("xuebuild.fetch.fetch_range", lambda url, byte_range: b"x" * byte_range.length),
+            mock.patch("xuebuild.http.fetch_text", fetch_text),
+            mock.patch("xuebuild.http.fetch_range", lambda url, byte_range: b"x" * byte_range.length),
         ):
-            payload = _download_hrrr_payload(run, 1, HRRR, ("tmp2m", "prmsl"))
+            payload = download_hrrr_payload(run, 1, HRRR, ("tmp2m", "prmsl"))
         self.assertEqual(len(payload), 1000000 + 626119)
         self.assertEqual(len(served), 2)
         self.assertTrue(served[1].startswith(HRRR_BASE_URLS[1]))
         with (
             mock.patch(
-                "xuebuild.fetch.fetch_text",
+                "xuebuild.http.fetch_text",
                 mock.Mock(side_effect=DownloadError("request failed")),
             ),
             self.assertRaises(DownloadError),
         ):
-            _download_hrrr_payload(run, 1, HRRR, ("tmp2m",))
+            download_hrrr_payload(run, 1, HRRR, ("tmp2m",))
 
     def test_a_truncated_copy_falls_through_to_the_next_mirror(self) -> None:
         import urllib.error
@@ -293,10 +295,10 @@ class MirrorFallbackTests(unittest.TestCase):
             return b"x" * byte_range.length  # type: ignore[attr-defined]
 
         with (
-            mock.patch("xuebuild.fetch.fetch_text", lambda url: HRRR_F01_IDX),
-            mock.patch("xuebuild.fetch.fetch_range", fetch_range),
+            mock.patch("xuebuild.http.fetch_text", lambda url: HRRR_F01_IDX),
+            mock.patch("xuebuild.http.fetch_range", fetch_range),
         ):
-            payload = _download_hrrr_payload(run, 1, HRRR, ("tmp2m",))
+            payload = download_hrrr_payload(run, 1, HRRR, ("tmp2m",))
         self.assertEqual(len(payload), 1000000)
         self.assertTrue(ranged[-1].startswith(HRRR_BASE_URLS[1]))
 

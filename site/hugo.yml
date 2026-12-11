@@ -51,6 +51,12 @@ params:
   github_repo: https://github.com/ringsaturn/xue
   github_branch: main
   github_subdir: site
+  # No "create child page" link: it opens a new-file form with a front-matter
+  # stub, and the documents carry no front matter (data/xue_nav.yaml places
+  # them), so that form would start a page the site cannot use.
+  repo:
+    urls:
+      create_child: false
   # The viewer's mark (static/, mounted from web/public/ below).
   logo: favicon.svg
   ui:
@@ -66,6 +72,24 @@ params:
     sidebar_menu_foldable: true
     sidebar_icon_policy: none
     section_index: list
+  # Mermaid's grey theme, closest to the Paper preset; in the dark theme the
+  # theme switches Mermaid to its dark one.
+  mermaid:
+    theme: neutral
+    flowchart:
+      wrappingWidth: 240
+  # map fences draw on Protomaps' hosted basemap, as the viewer does: the
+  # same origin-bound key (web/src/map/basemap.ts), the white flavor in the
+  # light theme and dark in the dark one, labels in the page's language.
+  map:
+    enable: true
+    attribution: Protomaps © OpenStreetMap
+    attribution_url: https://www.openstreetmap.org/copyright
+    protomaps:
+      url: https://api.protomaps.com/tiles/v4/{z}/{x}/{y}.mvt?key=249bb192fefe0a77
+      flavor: white
+      dark_flavor: dark
+      max_data_zoom: 15
 
 outputs:
   home: [HTML, markdown, LLMS]

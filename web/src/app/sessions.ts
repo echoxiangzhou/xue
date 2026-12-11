@@ -52,6 +52,7 @@ import {
   WHOLE_PLANE_COVERAGE,
 } from "../render/tiles";
 import { type MessageKey, t } from "../ui/i18n/i18n";
+import { type RunEnd, type Scope, Superseded } from "../ui/scope";
 import type { PageState } from "./pagestate";
 import type { DecodeChannel, PointSession, VariableSession } from "./session";
 import type { DataBackend } from "./urlstate";
@@ -86,13 +87,12 @@ export type StreamMessage = {
   scope?: unknown;
 };
 
-/** What the registry reads off the page: the run and the open sequence
- * (live, through getters), the view's tier policy, and the page's channel
- * plumbing — the handshake and the binding route a channel's messages into
- * the frame cache and the probe, which stay with `main.ts`. */
+/** What the registry reads off the page: the run (live, through getters),
+ * the view's tier policy, and the page's channel plumbing — the handshake and the binding route a channel's
+ * messages into the frame cache and the probe, which stay with `main.ts`. */
 export interface SessionRegistryDeps {
   /** The page state this controller reads (`pagestate.ts`). */
-  readonly page: Readonly<Pick<PageState, "initializeSequence" | "manifest" | "manifestUrl">>;
+  readonly page: Readonly<Pick<PageState, "manifest" | "manifestUrl">>;
   /** A showcase case is open: a store it cannot open is an error, never a
    * reason to reload for a newer shell. */
   readonly caseOpen: boolean;
@@ -115,10 +115,10 @@ export interface SessionRegistryDeps {
     channel: DecodeChannel,
     initMessage: unknown,
     transfer: Transferable[],
-    sequence: number,
+    run: Scope<RunEnd>,
     signal: AbortSignal,
   ) => Promise<{ worker: DecodeChannel; metadata: BundleMetadata; tiles: TileGeometry | null }>;
-  readonly bindChannel: (session: VariableSession, sequence: number) => void;
+  readonly bindChannel: (session: VariableSession, run: Scope<RunEnd>) => void;
 }
 
 /** A live run's store this shell could not open (`load`): carried
@@ -364,7 +364,7 @@ export function createSessionRegistry(deps: SessionRegistryDeps) {
   /** Downloads and CRC32-verifies one manifest-declared `.xue` bundle. */
   async function downloadBundle(
     descriptor: { path: string; byteLength: number; crc32: string },
-    sequence: number,
+    run: Scope<RunEnd>,
     quiet: boolean,
     base: string | null,
   ): Promise<ArrayBuffer> {
@@ -381,7 +381,7 @@ export function createSessionRegistry(deps: SessionRegistryDeps) {
       while (true) {
         const result = await reader.read();
         if (result.done) break;
-        if (sequence !== deps.page.initializeSequence) throw new DOMException("aborted", "AbortError");
+        run.check();
         const chunk = result.value;
         if (offset + chunk.byteLength > total) throw new Error(t("bundleTooLong"));
         data.set(chunk, offset);
@@ -424,7 +424,7 @@ export function createSessionRegistry(deps: SessionRegistryDeps) {
    * bundle id, and the series store's is ended. */
   function load(
     variableId: ForecastBundleId,
-    sequence: number,
+    scope: Scope<RunEnd>,
     role: SessionRole = "primary",
     member: SessionMember | null = null,
     options: SessionLoadOptions = {},
@@ -440,7 +440,7 @@ export function createSessionRegistry(deps: SessionRegistryDeps) {
     if (resident) return Promise.resolve(resident);
     const pending = memberKey !== null ? memberSessionLoads.get(memberKey) : sessionLoads.get(variableId);
     if (pending) {
-      return pending.then((session) => (usable(session) ? session : load(variableId, sequence, role, member, options)));
+      return pending.then((session) => (usable(session) ? session : load(variableId, scope, role, member, options)));
     }
     const displaced = held && !usable(held) && !options.replace ? held : null;
     const run = member?.manifest ?? deps.page.manifest;
@@ -488,7 +488,9 @@ export function createSessionRegistry(deps: SessionRegistryDeps) {
       const store = seriesStore ?? zarrStoreFor(deps.dataBackend, descriptor, variant);
       const storeStreams =
         store !== undefined && runUrl ? await supportsRangeRequests(zarrProbeUrl(store, runUrl)) : false;
-      if (sequence !== deps.page.initializeSequence) throw new DOMException("aborted", "AbortError");
+      // Checked whether or not the probe was awaited: an open handed a run
+      // already left goes no further.
+      scope.check();
       if (store !== undefined && runUrl && (storeStreams || !container)) {
         if (!storeStreams && role === "probe") {
           throw new Error("range requests unsupported; a probe session never downloads a whole shard");
@@ -510,8 +512,7 @@ export function createSessionRegistry(deps: SessionRegistryDeps) {
         totalBytes = store.byteLength;
       } else if (container) {
         const url = artifactUrl(container.path, container.crc32, runUrl);
-        streaming = await supportsRangeRequests(url);
-        if (sequence !== deps.page.initializeSequence) throw new DOMException("aborted", "AbortError");
+        streaming = await scope.guard(supportsRangeRequests(url));
         if (streaming) {
           channel = spawnWorker();
           initMessage = {
@@ -524,8 +525,7 @@ export function createSessionRegistry(deps: SessionRegistryDeps) {
         } else if (role === "probe") {
           throw new Error("range requests unsupported; a probe session never downloads a whole bundle");
         } else {
-          const initBuffer = await downloadBundle(container, sequence, quiet, runUrl);
-          if (sequence !== deps.page.initializeSequence) throw new DOMException("aborted", "AbortError");
+          const initBuffer = await scope.guard(downloadBundle(container, scope, quiet, runUrl));
           channel = spawnWorker();
           initMessage = { type: "init", buffer: initBuffer };
           transfer = [initBuffer];
@@ -543,7 +543,7 @@ export function createSessionRegistry(deps: SessionRegistryDeps) {
       const handshake = new AbortController();
       handshakes.add(handshake);
       try {
-        opened = await deps.initializeChannel(channel, initMessage, transfer, sequence, handshake.signal);
+        opened = await deps.initializeChannel(channel, initMessage, transfer, scope, handshake.signal);
       } catch (error) {
         // A channel that never opened is nobody's: nothing would end it, and
         // a pin that asks again opens another. On a hub this closes the
@@ -555,7 +555,7 @@ export function createSessionRegistry(deps: SessionRegistryDeps) {
           // pin's rows fall back quietly: a pin's worker that never started
           // is said here, as it is once a session is bound. A worker that
           // did not start says nothing about the store.
-          if (role === "probe" && sequence === deps.page.initializeSequence) deps.showError(error.message);
+          if (role === "probe" && scope.live) deps.showError(error.message);
           throw error;
         }
         // A store this shell cannot open on a run newer than itself is, like
@@ -569,9 +569,9 @@ export function createSessionRegistry(deps: SessionRegistryDeps) {
         handshakes.delete(handshake);
       }
       const { worker: sessionWorker, metadata: bundleMetadata, tiles } = opened;
-      if (sequence !== deps.page.initializeSequence) {
+      if (!scope.live) {
         sessionWorker.terminate();
-        throw new DOMException("aborted", "AbortError");
+        throw new Superseded();
       }
       if (run && Date.parse(bundleMetadata.runTime) !== Date.parse(run.runTime)) {
         sessionWorker.terminate();
@@ -644,15 +644,22 @@ export function createSessionRegistry(deps: SessionRegistryDeps) {
       if (displaced) release(displaced);
       streamSessions.set(variableKey, session);
       sessionWorker.onerror = (event) => deps.showError(event.message || t("workerStartFailed"));
-      deps.bindChannel(session, sequence);
+      deps.bindChannel(session, scope);
       return session;
     })();
+    // An open can outlive `endRun` (a range probe or a download is not
+    // aborted with it), so it clears only its own entry, never the one the
+    // next run's open filed under the same id.
     if (memberKey !== null) {
       memberSessionLoads.set(memberKey, opening);
-      return opening.finally(() => memberSessionLoads.delete(memberKey));
+      return opening.finally(() => {
+        if (memberSessionLoads.get(memberKey) === opening) memberSessionLoads.delete(memberKey);
+      });
     }
     sessionLoads.set(variableId, opening);
-    return opening.finally(() => sessionLoads.delete(variableId));
+    return opening.finally(() => {
+      if (sessionLoads.get(variableId) === opening) sessionLoads.delete(variableId);
+    });
   }
 
   /** Credit a `progress` / `resident` message to the session its stream key

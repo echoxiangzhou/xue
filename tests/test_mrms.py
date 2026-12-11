@@ -51,26 +51,28 @@ from tests._support import (
     requires_native_source,
     stored_bundle,
 )
-from xuebuild import binconvert, cli, fetch, grib2
+from xuebuild import binconvert, cli, grib2
 from xuebuild.binconvert import _extract_planes
+from xuebuild.commands import arguments as cli_arguments
 from xuebuild.discover import prepare_frames_all, published_bundle_ids, snap_observation_frames
 from xuebuild.errors import ConversionError, DownloadError, ManifestError
-from xuebuild.fetch import (
+from xuebuild.fetch import runs as fetch_runs
+from xuebuild.fetch.mrms import (
     MRMS_BASE_URL,
     MrmsObject,
     _download_mrms_frame,
-    _fetch_mrms_run,
-    _mrms_run_is_complete,
+    fetch_mrms_run,
     latest_mrms_slot,
     list_mrms_objects,
     mrms_frame_name,
     mrms_object_url,
     mrms_product_prefix,
+    mrms_run_is_complete,
     mrms_window_frames,
     parse_mrms_listing,
-    resolve_run,
-    window_summary,
 )
+from xuebuild.fetch.runs import resolve_run
+from xuebuild.fetch.shared import window_summary
 from xuebuild.gdal import _band_matches, inspect_grib_multi, raster_expression
 from xuebuild.grid import (
     BlockReduction,
@@ -326,11 +328,11 @@ class ListingTests(unittest.TestCase):
                 return listing(cref_key("20260913", "000042"), cref_key("20260913", latest["cref"]))
             return listing(mark_key(url, "20260913", "000000"), mark_key(url, "20260913", latest["prate"]))
 
-        with mock.patch("xuebuild.fetch.fetch_text", fetch_text):
-            self.assertTrue(_mrms_run_is_complete(MRMS, RUN, 3))
+        with mock.patch("xuebuild.http.fetch_text", fetch_text):
+            self.assertTrue(mrms_run_is_complete(MRMS, RUN, 3))
             self.assertEqual(resolve_run("2026091300", hours=3, model="mrms").id, "2026091300")
             latest["prate"] = "025800"
-            self.assertFalse(_mrms_run_is_complete(MRMS, RUN, 3))
+            self.assertFalse(mrms_run_is_complete(MRMS, RUN, 3))
             with self.assertRaisesRegex(DownloadError, "has not fully landed"):
                 resolve_run("2026091300", hours=3, model="mrms")
         with self.assertRaisesRegex(DownloadError, "at least an hour"):
@@ -358,7 +360,7 @@ class ListingTests(unittest.TestCase):
 
         now = datetime(2026, 9, 13, 14, 5, 30, tzinfo=UTC)
         self.assertEqual(latest_mrms_slot(MRMS, now=now, fetch=fetch_text), datetime(2026, 9, 13, 14, 2, tzinfo=UTC))
-        with mock.patch("xuebuild.fetch.fetch_text", fetch_text):
+        with mock.patch("xuebuild.http.fetch_text", fetch_text):
             self.assertEqual(resolve_run("latest", hours=4, now=now, model="mrms").id, "2026091311")
             self.assertEqual(resolve_run("latest", hours=1, now=now, model="mrms").id, "2026091314")
         # A feed with no common slot is down, not an empty window.
@@ -435,14 +437,14 @@ class DownloadTests(TempRoot, unittest.TestCase):
             "prate": MrmsObject(prate_key("20260913", "000200"), slot),
             "rqi": MrmsObject(rqi_key("20260913", "000200"), slot),
         }
-        with mock.patch("xuebuild.fetch._request", self.request):
+        with mock.patch("xuebuild.http.request", self.request):
             path = _download_mrms_frame(MRMS, RUN, slot, objects, self.root, force=False)
         self.assertEqual(path.name, "mrms.2026091300.t0002.grib2")
         self.assertEqual(path.read_bytes(), FRAMES[1].read_bytes())
         # Reused when readable, replaced on request.
-        with mock.patch("xuebuild.fetch._request", mock.Mock(side_effect=AssertionError("no download"))):
+        with mock.patch("xuebuild.http.request", mock.Mock(side_effect=AssertionError("no download"))):
             self.assertEqual(_download_mrms_frame(MRMS, RUN, slot, objects, self.root, force=False), path)
-        with mock.patch("xuebuild.fetch._request", self.request):
+        with mock.patch("xuebuild.http.request", self.request):
             _download_mrms_frame(MRMS, RUN, slot, objects, self.root, force=True)
 
     def test_a_window_is_fetched_and_recorded(self) -> None:
@@ -453,8 +455,8 @@ class DownloadTests(TempRoot, unittest.TestCase):
                 return listing(mark_key(url, "20260913", "000000"), mark_key(url, "20260913", "000200"))
             return listing()
 
-        with mock.patch("xuebuild.fetch._request", self.request), mock.patch("xuebuild.fetch.fetch_text", fetch_text):
-            paths = fetch.fetch_run(RUN, 3, self.root, model="mrms")
+        with mock.patch("xuebuild.http.request", self.request), mock.patch("xuebuild.http.fetch_text", fetch_text):
+            paths = fetch_runs.fetch_run(RUN, 3, self.root, model="mrms")
         self.assertEqual([path.name for path in paths], ["mrms.2026091300.t0000.grib2", "mrms.2026091300.t0002.grib2"])
         for path, fixture in zip(paths, FRAMES):
             self.assertEqual(path.read_bytes(), fixture.read_bytes())
@@ -467,10 +469,10 @@ class DownloadTests(TempRoot, unittest.TestCase):
         self.assertEqual(record["frames"][1]["objects"]["prate"]["key"], prate_key("20260913", "000200"))
         self.assertEqual(record["frames"][1]["objects"]["rqi"]["key"], rqi_key("20260913", "000200"))
         with (
-            mock.patch("xuebuild.fetch.fetch_text", lambda url: listing()),
+            mock.patch("xuebuild.http.fetch_text", lambda url: listing()),
             self.assertRaisesRegex(DownloadError, "no frames"),
         ):
-            _fetch_mrms_run(MRMS, RUN, 3, self.root, force=False, input_ids=None)
+            fetch_mrms_run(MRMS, RUN, 3, self.root, force=False, input_ids=None)
         # What the window holds, for the rolling publish to compare the
         # bucket against.
         self.assertEqual(
@@ -498,16 +500,16 @@ class DownloadTests(TempRoot, unittest.TestCase):
                 return listing(mark_key(url, "20260913", "000000"), mark_key(url, "20260913", "000200"))
             return listing()
 
-        with mock.patch("xuebuild.fetch._request", self.request), mock.patch("xuebuild.fetch.fetch_text", fetch_text):
-            fetch.fetch_run(RUN, 3, self.root, model="mrms")
+        with mock.patch("xuebuild.http.request", self.request), mock.patch("xuebuild.http.fetch_text", fetch_text):
+            fetch_runs.fetch_run(RUN, 3, self.root, model="mrms")
         # The window an hour earlier reaches the same two slots: nothing is
         # requested from the bucket.
         earlier = GfsRun(datetime(2026, 9, 12, 23, tzinfo=UTC))
         with (
-            mock.patch("xuebuild.fetch._request", mock.Mock(side_effect=AssertionError("no download"))),
-            mock.patch("xuebuild.fetch.fetch_text", fetch_text),
+            mock.patch("xuebuild.http.request", mock.Mock(side_effect=AssertionError("no download"))),
+            mock.patch("xuebuild.http.fetch_text", fetch_text),
         ):
-            paths = fetch.fetch_run(earlier, 2, self.root, model="mrms")
+            paths = fetch_runs.fetch_run(earlier, 2, self.root, model="mrms")
         self.assertEqual([path.name for path in paths], ["mrms.2026091223.t0100.grib2", "mrms.2026091223.t0102.grib2"])
         for path, fixture in zip(paths, FRAMES):
             self.assertEqual(path.read_bytes(), fixture.read_bytes())
@@ -516,8 +518,8 @@ class DownloadTests(TempRoot, unittest.TestCase):
             paths[0].stat().st_ino, (self.root / "mrms.2026091300" / "mrms.2026091300.t0000.grib2").stat().st_ino
         )
         # A forced download replaces the link with a fresh download.
-        with mock.patch("xuebuild.fetch._request", self.request), mock.patch("xuebuild.fetch.fetch_text", fetch_text):
-            fetch.fetch_run(earlier, 2, self.root, model="mrms", force=True)
+        with mock.patch("xuebuild.http.request", self.request), mock.patch("xuebuild.http.fetch_text", fetch_text):
+            fetch_runs.fetch_run(earlier, 2, self.root, model="mrms", force=True)
 
 
 class RollingWindowCliTests(DownloadTests):
@@ -545,11 +547,11 @@ class RollingWindowCliTests(DownloadTests):
 
         out = self.root / "out"
         with (
-            mock.patch("xuebuild.fetch._request", self.request),
-            mock.patch("xuebuild.fetch.fetch_text", fetch_text),
-            mock.patch("xuebuild.cli.convert_bin", convert_bin),
-            mock.patch("xuebuild.cli.write_run_documents", return_value={}) as stac,
-            mock.patch("xuebuild.fetch.datetime", wraps=datetime) as clock,
+            mock.patch("xuebuild.http.request", self.request),
+            mock.patch("xuebuild.http.fetch_text", fetch_text),
+            mock.patch("xuebuild.commands.run.convert_bin", convert_bin),
+            mock.patch("xuebuild.commands.run.write_run_documents", return_value={}) as stac,
+            mock.patch("xuebuild.fetch.mrms.datetime", wraps=datetime) as clock,
             mock.patch("sys.stdout", new_callable=io.StringIO) as stdout,
         ):
             clock.now.return_value = datetime(2026, 9, 13, 0, 4, 30, tzinfo=UTC)
@@ -614,9 +616,9 @@ class RollingWindowCliTests(DownloadTests):
         self.assertEqual(status, 2)
         self.assertIn("cannot be combined with --bundles", stderr.getvalue())
         with self.assertRaises(SystemExit):
-            cli.parser().parse_args(["build-bin", "--model", "mrms", "--round", "2460"])
-        self.assertEqual(cli.round_name("2359"), "2359")
-        self.assertRegex(cli.round_name("now"), r"^[0-2][0-9][0-5][0-9]$")
+            cli.parser("build-bin").parse_args(["build-bin", "--model", "mrms", "--round", "2460"])
+        self.assertEqual(cli_arguments.round_name("2359"), "2359")
+        self.assertRegex(cli_arguments.round_name("now"), r"^[0-2][0-9][0-5][0-9]$")
 
 
 class RecordMatchingTests(unittest.TestCase):
@@ -926,8 +928,8 @@ class ShowcaseCaseTests(DownloadTests):
 
     def build(self, spec):
         with (
-            mock.patch("xuebuild.fetch._request", self.request),
-            mock.patch("xuebuild.fetch.fetch_text", self.fetch_text),
+            mock.patch("xuebuild.http.request", self.request),
+            mock.patch("xuebuild.http.fetch_text", self.fetch_text),
             mock.patch.dict(os.environ, {"XUE_ENCODER": "python"}),
         ):
             return build_case(

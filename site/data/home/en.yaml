@@ -1,6 +1,8 @@
-# Pictures first: the viewer is what Xue is for. The data, the API and the
-# decoders under it get one module each, and the documents come last.
-sections: [hero, gallery, capabilities, cards]
+# Pictures first: the viewer is what Xue is for. The film between them and
+# the modules shows how a value gets from a forecast file to the map; the
+# data, the API and the decoders under the viewer get one module each, and
+# the documents come last.
+sections: [hero, gallery, { type: markdown, key: film }, capabilities, cards]
 
 hero:
   eyebrow: "Xue documentation · [xue.ringsaturn.me](https://xue.ringsaturn.me)"
@@ -51,6 +53,20 @@ gallery:
       url: "https://xue.ringsaturn.me/workbench?model=ecmwf&section=52,132,18,138&point=34,135.5&fill=wind&p=250&theme=dark"
       external: true
 
+# The film as YouTube's own player (raw HTML passes because hugo.yml sets
+# goldmark's renderer.unsafe; assets/css/project.css sizes it). Not the
+# theme's video card: a card mounts the player on the first click, and Safari
+# and the mobile browsers do not let a player mounted that way start by
+# itself, so a card takes two clicks there. loading="lazy" holds the player's
+# requests until the section nears the viewport.
+film:
+  title: How it works
+  desc: >-
+    One 2 m temperature value of a GFS run, from the GRIB2 file to its colour
+    on the map, in two minutes.
+  body: |
+    <div class="xue-film"><iframe src="https://www.youtube-nocookie.com/embed/hMXSq-w7qWs" title="Xue: how it works, in two minutes" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
+
 capabilities:
   title: Under the viewer
   desc: The data the viewer plays is published as it is, for any other reader.
@@ -61,7 +77,7 @@ capabilities:
       motto: Every run, every field, as static files
       bullets:
         - "Per-variable Zarr v3 stores, sharded for range reads: a tile of six frames, or one cell's series."
-        - A STAC catalog lists every source, and each source's live pointer moves when a new run lands.
+        - A STAC catalog lists every source, and each source's live pointer moves when a new run is published.
         - Read by HTTP Range from a CDN, with xarray or any Zarr v3 reader.
       visual:
         type: code
@@ -70,10 +86,10 @@ capabilities:
         lang: python
         code: |
           import pystac, xarray as xr
-          cat = pystac.Catalog.from_file(
-              "https://dataset.ringsaturn.me/xue/catalog.json")
+
+          cat = pystac.Catalog.from_file("https://dataset.ringsaturn.me/xue/catalog.json")
           run = next(cat.get_child("gfs").get_items())
-          ds = xr.open_zarr(run.assets["tmp2m"].get_absolute_href())
+          ds = xr.open_zarr(run.assets["tmp2m"].get_absolute_href(), zarr_format=3)
     - ref: 02 / API
       title: Point API
       url: spec/api/
@@ -112,7 +128,7 @@ cards:
   columns: 3
   items:
     - title: Specifications
-      desc: The Zarr profile, bundle metadata, the legacy container, STAC, the registry and every point product. They win over the code.
+      desc: The Zarr profile, bundle metadata, the legacy container, STAC, the registry and every point product. They take precedence over the code.
       url: spec/
     - title: Developer documentation
       desc: How the encoder, the decoders and the shell are built, tested, published and released.

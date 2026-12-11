@@ -34,10 +34,11 @@ code: open access only, and record the attribution the licence requires.
    names that family. A new service is a fetcher in `xuebuild/feeds.py`,
    registered in `FEEDS`, covering the frame URLs or the fetch tool, the
    completeness check and, for an observation, the latest slot; its code
-   goes in `xuebuild/fetch.py`. Never add an `if spec.id == …` branch.
+   goes in its family's module under `xuebuild/fetch/` (the request core is
+   `xuebuild/http.py`). Never add an `if spec.id == …` branch.
    An external tool stays a subprocess (`*cli.py`). An optional dependency
    goes in its own `pyproject.toml` group. Add the model to the CLI help in
-   `xuebuild/cli.py`.
+   `model_argument` (`xuebuild/commands/arguments.py`).
 3. **Registry**: the native encoder has no tables; it reads the registry
    document (`docs/registry.md`). Regenerate both snapshots (`xue registry --output rust/xue/registry.json --shell web/src/data/registry.ts`,
    said in the commit): the shell's copy is what the frontend reads its
@@ -55,26 +56,38 @@ code: open access only, and record the attribution the licence requires.
    core bundles and cadence reach `FORECAST_MODELS` and `ForecastModelId`
    from the regenerated `web/src/data/registry.ts`; nothing of that is typed by
    hand. What the shell needs beyond it is chart knowledge: the source's
-   `MODEL_CHARTS` row in `web/src/data/manifest.ts` (the type check fails
+   `MODEL_CHARTS` row in `web/src/data/models.ts` (the type check fails
    without one: `railCore`, `defaultVariable`, `region` / `domain` for a
    regional grid, `subLongitude` for an imager), and for a new quantity a
-   `web/src/data/variables.ts` row, a palette in `palettes.ts`, a chart ceiling
-   in `levels.ts` where it needs one, and copy in all thirteen locales
-   (`en.ts` first); `identity.ts` needs a rule only when the quantity's
-   parameter block is one no existing rule reads. `tests/web/registries.test.ts`
-   fails for a published bundle with no `variables.ts` row. Also add the
-   static metadata in `web/index.html`. If the source exceeds a manifest limit (as
-   `forecastHours` was for CFS), widen it in all three validators and in
-   `docs/bundle.md`.
-7. **Workflow**: `publish-<id>.yml`. A forecast calls `publish.yml` and is
-   added to its model allow-list. An observation copies the nearest rounds
-   workflow (`publish-jma.yml` shape), sets `FRAME_CACHE` if it caches
-   frames, and takes its `Resolve the encoder` step from
-   `native.knows_source`.
+   `web/src/data/variables.ts` row, a `CHARTS` row in `web/src/data/charts.ts`
+   for a new chart family (its ramp, legend span and ticks; a ramp of its own
+   goes into `palettes.ts::RAMPS`), and copy in every locale under
+   `web/src/ui/i18n/locales/` (`en.ts` first); `identity.ts` needs a rule
+   only when the quantity's parameter block is one no existing rule reads.
+   `tests/web/registries.test.ts` fails for a published bundle with no
+   `variables.ts` row. Also add the static metadata in `web/index.html`,
+   including the source's entry under the JSON-LD `isBasedOn`. If the
+   source exceeds a manifest limit (as `forecastHours` was for CFS), widen
+   it in all three validators and in `docs/bundle.md`.
+7. **Workflow**: `publish-<id>.yml`, a thin caller that owns the cron and
+   the dispatch inputs. A forecast calls `.github/workflows/publish.yml`
+   (`publish-cfs.yml` shape); add the id to that workflow's `Validate
+   inputs` case and to its `model` description and caller list. An
+   observation window calls `.github/workflows/rounds.yml`
+   (`publish-jma.yml` shape) with `frame_cache: true` if it caches frames;
+   add the id to its `model` description and caller list. Do not write an
+   encoder step: `rounds.yml` passes the `encoder` input to
+   `.github/actions/resolve-encoder`, which picks the wheel by
+   `native.knows_source`, and `publish.yml` pins the native encoder.
 8. **Discovery and docs**: `docs/sources.md` (what it publishes; the one
    home of that fact table), a row in the README sources table (with its run
    badge), the id in `web/public/llms.txt`, and the engineering notes in
-   `docs/contribution/sources.md`.
+   `docs/contribution/sources.md`. A row in the `## Data sources` table of
+   `THIRD-PARTY-NOTICES.md` with the licence from `stac_prose.json`
+   (`tests/test_notices.py` holds the table, the prose and `web/index.html`
+   to the same ids), and a dated entry in `CHANGELOG.md` (a new source
+   changes the published contract). A new document under `docs/` also
+   needs its place in `site/data/xue_nav.yaml`.
 
 ## Verify
 
@@ -87,9 +100,10 @@ npx vitest run tests/web
 
 ## Ship, in this order
 
-1. Merge the frontend half (the `FORECAST_MODELS` row and any charts) to
-   `main` and **let the Pages shell deploy**: an older shell rejects the
-   model id.
+1. Merge to `main` (the regenerated `web/src/data/registry.ts` is what puts
+   the id into `FORECAST_MODELS`; the `MODEL_CHARTS` row and any charts go
+   with it) and **let the Pages shell deploy** before any data is
+   published: an older shell rejects the model id.
 2. If the source needed a new rule (step 3), release on a `release/0.N`
    branch (`release` skill): the change, the release commit, the tag on
    the branch, the publish and relock by CI, then a fast-forward into `main`.
@@ -98,3 +112,7 @@ npx vitest run tests/web
    existing rules needs no release: merge to `main`.
 3. Dispatch the workflow once by hand and check the live pointer, then let
    the cron take over.
+4. Watch the first scheduled run to the end too. A passing dispatch is not
+   enough: a schedule runs with its own defaults, and a source once failed
+   every scheduled run for about a day (`ENAMETOOLONG` on a long grouped
+   slug) after its dispatch had passed.

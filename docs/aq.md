@@ -16,70 +16,47 @@ is the normative description of that product, schema v1.
 
 ## 1. Delivery
 
-Everything is a static file under the data root, beside the run pointers
-and the other point products' pointers.
+The product is delivered by the
+[point product contract](README.md#point-product-delivery). Its pointer is
+`latest-aq.json`:
 
-- `latest-aq.json` is the one mutable object. Request it with
-  `Cache-Control: no-cache` (in a browser, `fetch(url, {cache: "no-cache"})`):
-  without it a browser cache may answer with a pointer up to four hours
-  old. It names the newest round's directory and the index inside it:
+```json
+{"schemaVersion": 1, "product": "aq", "issued": "2026-10-31T15:45:00Z",
+ "path": "aq/2026/10/31/aq.202610311545/index.json", "byteLength": 1311, "crc32": "1c0ffee5"}
+```
 
-  ```json
-  {"schemaVersion": 1, "product": "aq", "issued": "2026-10-31T15:45:00Z",
-   "path": "aq/2026/10/31/aq.202610311545/index.json", "byteLength": 1311, "crc32": "1c0ffee5"}
-  ```
-
-  `path` is relative to the pointer and always
-  `aq/<YYYY>/<MM>/<DD>/aq.<round>/index.json`, the date being the round's.
-  A pointer written before that layout names the flat
-  `aq.<round>/index.json`, and a reader accepts both. `byteLength` and `crc32` (zlib CRC32 of the file's bytes, eight lowercase
-  hex digits) are the index's, so it can be requested as
-  `<path>?v=<crc32>` through an immutable cache.
-- `aq/<YYYY>/<MM>/<DD>/aq.<YYYYMMDDHHMM>/` is one immutable directory
-  per round, filed under its UTC day so the data root does not carry a
-  prefix per round: the UTC minute the product was aggregated at, always a multiple of five. It
-  holds `index.json` (§4), per network a `<network>.stations.json` (§5) and
-  a `<network>.jsonl` (§6), and `item.json`, the round's STAC Item
-  (`docs/stac.md` §"Point products"). Nothing in it changes once the
-  pointer names it. Each round carries the whole window and lives three
-  hours (`make prune-r2-aq`, `AQ_KEEP=6`).
-- Paths inside `index.json` are file names beside it; request each as
-  `<name>?v=<crc32>` with the CRC the index carries.
+- An issue is a round, filed in the day tree:
+  `aq/<YYYY>/<MM>/<DD>/aq.<YYYYMMDDHHMM>/`, the UTC minute the product was
+  aggregated at, always a multiple of five.
+- The directory holds `index.json` (§4), per network a
+  `<network>.stations.json` (§5) and a `<network>.jsonl` (§6), and
+  `item.json`.
+- Each round carries the whole window and is kept three hours.
 
 Three ways to read:
 
 - **A map.** Fetch the index, then the `<network>.stations.json` of each
   network to show: every station's position, agency and current values,
   no history.
-- **One station.** Take the station's row in its network's stations file,
-  which ends in the byte `offset` and `length` of its line in the
-  network's `.jsonl`, and issue
-  `GET <round directory>/<network>.jsonl?v=<crc32>` with
-  `Range: bytes=<offset>-<offset + length - 1>`. The bytes are that
-  station's JSON object exactly, without the newline, so they parse on
-  their own.
+- **One station.** The station's row in its network's stations file ends
+  in the `offset` and `length` of its line in the network's
+  `<network>.jsonl`, read by range.
 - **A whole network.** Fetch `<network>.jsonl` and read it line by line:
   one station per line, sorted by id.
 
-The publisher builds at a quarter past and a quarter to each hour
-(`publish-aq.yml`): the networks post an hour between ten and fifty-five
-minutes after it ends. Each network is asked for what it holds after its
-newest time in the previous round's index, so a network that was
-unreachable catches up, on its next answer, as far back as its own
-retention reaches. A network that fails is recorded (§7) and keeps its
-history; the round publishes with the rest. The pointer is withheld only
-when *no* network's observations arrived, in which case the previous round
-stays live. A round the pointer already names is finished; the workflow's
-`force` input is the manual rebuild.
+Each network is asked for what it holds after its newest time in the
+previous round's index, so a network that was unreachable catches up, on
+its next answer, as far back as its own retention reaches. A network that
+fails is recorded (§7) and keeps its history; the round publishes with
+the rest. The pointer is withheld only when *no* network's observations
+arrived.
 
-Deployment is one-sided: the product is new files under a new pointer, so
-a shell that does not know it never asks for it. A new network is a new
-entry in the index and two new files, which a v1 reader admits (§8); a
-`schemaVersion` bump follows the runs' rule (ship the shell first).
+A new network is a new entry in the index and two new files, which a v1
+reader admits (§8).
 
 ## 2. Elements and units
 
-Every value is an **hourly mean**, and its time is the **end** of the hour
+Every value is an hourly mean, and its time is the end of the hour
 it averages. Every network is converted to one table of elements at the
 adapter. The index lists them in this order (`elements`):
 
@@ -115,7 +92,7 @@ adapter. The index lists them in this order (`elements`):
   the scale of its choice. Observations only.
 - A value the network marks missing, one in a unit other than the one
   expected, or one outside the range above, is `null`.
-- Times in the network files are **epoch seconds, UTC**; times in the
+- Times in the network files are epoch seconds, UTC; times in the
   index and the stations files are ISO 8601 UTC with a `Z` suffix.
 - Positions are decimal degrees to four places; `elev` is metres above
   sea level, or `null` where the network does not give it.
@@ -238,7 +215,7 @@ unique, `count` of them:
   network's terms ask for the agency to be credited (AirNow), a display
   shows it with the station's values.
 - `obsTime` is the end of the station's newest hour.
-- The element values are the station's **current** values: for each
+- The element values are the station's current values: for each
   element, its newest non-null value no more than an hour before
   `obsTime`. A network's newest hour arrives a little short and fills in
   over the next hours, and a station's analysers do not always report
@@ -270,15 +247,14 @@ object below followed by `\n`:
   reported in that hour. An element the station never reported in the
   window is absent, and reads as all `null`.
 
-A station's window is a merge, not a snapshot. Each round lays the
-network's new hours over the previous round's file keyed by (station,
-time), the new one replacing the old whole — a network that revises an
-hour, as AirNow does for days afterwards, is believed, and an hour it
-rewrites without a value withdraws the value — and drops what ended more
-than 24 hours before the round. A station that did not report keeps its
-history; one with nothing left in the window leaves the files until it
-reports again. Station metadata is the newest the network gave. A network
-with no station left is not listed.
+Each round merges the network's new hours into the previous round's file
+keyed by (station, time), the new one replacing the old whole. A revised
+hour (AirNow revises hours for days afterwards) is accepted, and an hour
+the network rewrites without a value withdraws the value. The round also
+drops what ended more than 24 hours before the round. A station that did
+not report keeps its history; one with nothing left in the window leaves
+the files until it reports again. Station metadata is the newest the
+network gave. A network with no station left is not listed.
 
 ## 7. `sources[]`
 
@@ -323,6 +299,16 @@ on read and rejects a `schemaVersion` above the one it implements.
 
 ## 9. Networks
 
+Two stations of each network, at the positions of the published
+`<network>.stations.json` files of 2026-12-09 07:45Z:
+
+```map {caption="Example stations of the airnow and hkepd networks" height="320px"}
+- {name: "Los Angeles - N. Main Street", lat: 34.0664, lng: -118.2268, text: "airnow:060371103, South Coast AQMD", link: "https://xue.ringsaturn.me/silam?stations=aq#map=10/34.0664/-118.2268"}
+- {name: "Queens", lat: 40.7375, lng: -73.8244, text: "airnow:360810124, New York Dept. of Environmental Conservation", link: "https://xue.ringsaturn.me/silam?stations=aq#map=10/40.7375/-73.8244"}
+- {name: "Central/Western", lat: 22.2849, lng: 114.1444, text: "hkepd:0, EPD", link: "https://xue.ringsaturn.me/silam?stations=aq#map=10/22.2849/114.1444"}
+- {name: "Causeway Bay", lat: 22.2801, lng: 114.1851, text: "hkepd:15, EPD, roadside", link: "https://xue.ringsaturn.me/silam?stations=aq#map=10/22.2801/114.1851"}
+```
+
 ### 9.1 `airnow` — US EPA AirNow
 
 The US Environmental Protection Agency's AirNow: about 2 000 stations a
@@ -336,7 +322,7 @@ Source. `airnow-hourly` —
 `https://files.airnowtech.org/airnow/<YYYY>/<YYYYMMDD>/HourlyAQObs_<YYYYMMDDHH>.dat`,
 one quoted CSV per hour with a row per site, about 1 MB (the dated
 archive; the file is not under `today/`). The hour in the name and in
-`ValidDate`/`ValidTime` is the **start** of the averaging hour in UTC, so
+`ValidDate`/`ValidTime` is the start of the averaging hour in UTC, so
 a value's time is that plus 3600 s. AirNow posts an hour about 35 minutes
 after it ends and rewrites the files of the previous days every hour as
 late data arrive, so a round reads the newest three hours that have ended
@@ -379,7 +365,7 @@ EPA's *AirNow Data Exchange Guidelines* (August 2025,
 of it meet:
 
 - The observations are not fully verified or validated, are subject to
-  change and are **preliminary**. A display or product built on them must
+  change and are preliminary. A display or product built on them must
   say so (`preliminary: true`), and they are not for regulatory use, trends
   or decision-making; official regulatory data are in the EPA's Air
   Quality System (AQS).
@@ -414,7 +400,7 @@ file, so a missed round costs nothing while the next one comes within a
 day; there is no other backfill.
 
 Time. Each `PollutantConcentration` carries a `DateTime` in Hong Kong
-time (`Sat, 31 Oct 2026 22:00:00 +0800`). It is the **end** of the
+time (`Sat, 31 Oct 2026 22:00:00 +0800`). It is the end of the
 averaging hour: the file written at 22:10 HKT already lists 22:00 as its
 newest hour, which can only be the hour that has just ended (observed
 2026-10-31: `Last-Modified` 14:10:15 UTC, newest `DateTime` 22:00 +0800 =

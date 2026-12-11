@@ -1,3 +1,4 @@
+import "./sourcebar.css";
 import { FORECAST_MODEL_IDS, type ForecastModelId } from "../data/manifest";
 import { escapes } from "../ui/escapestack";
 import type { PageState } from "./pagestate";

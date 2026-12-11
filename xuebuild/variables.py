@@ -179,8 +179,8 @@ class VariableSpec:
     series too."""
     dwd_param: str = ""
     """The parameter name DWD's open data server files this quantity under
-    (``T_2M``, ``TOT_PREC``): the directory (lower case) and the file name
-    of one field per step under ``icon-eu/grib/<HH>/``. Empty when the
+    (``T_2M``, ``TOT_PREC``): the directory of one field per step under
+    ``icon-eu/p/``. Empty when the
     variable is not fetched from DWD. Another centre's spelling, read by
     the fetch alone, like :attr:`ecmwf_param`."""
     mrms_product: str = ""
@@ -3179,7 +3179,7 @@ _SPREAD_VALUE_RANGES: dict[str, tuple[float, float]] = {"prmsl": (0.0, 25.0), "h
 _register_ensemble_products()
 
 # ECMWF's ensemble products (the ``ep`` companion family of ``ecmwf``,
-# xuebuild/fetch.py) write the same statistics in other spellings: the
+# xuebuild/fetch/ecmwf.py) write the same statistics in other spellings: the
 # spread as code table 4.7 code 2 (the standard deviation with respect to
 # the ensemble mean) where CMA writes 4, the mean sea-level pressure as
 # pressure (0/3/0) on that surface, and a precipitation probability as one

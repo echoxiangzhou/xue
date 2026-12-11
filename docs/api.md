@@ -21,12 +21,30 @@ and index, one station per ranged read, and answers in physical units. It
 writes nothing. The viewer does not depend on it, so the site and the
 catalog work when it is down.
 
-This document is the contract (how the same routes run on a self-hosted
+The sequence below is one uncached `/v1/point` request as the API resolves
+it from the published dataset.
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant API as xue-api-server
+    participant Data as Data origin
+    Client->>API: GET /v1/point
+    API->>Data: GET ‹source›/collection.json
+    API->>Data: GET the live pointer
+    API->>Data: GET manifest.json
+    API->>Data: ranged GETs: group document, shard index, chunks
+    Data-->>API: compressed chunks
+    API->>API: decode the quantized codes (xue crate)
+    API-->>Client: JSON series, x-xue-run
+```
+
+This document is the contract (how the API is served from a self-hosted
 origin, and why, is in
 [`contribution/api-origin.md`](contribution/api-origin.md)). `rust/xue-worker/static/openapi.json` is
 its machine copy, served at `/v1/openapi.json` with the live source list
 filled in and rendered at `/docs` (Swagger UI). A test holds the two to the
-same set of routes. `https://xue.ringsaturn.me/api.html` is a console
+same set of routes. `https://xue.ringsaturn.me/api` is a console
 that builds and sends requests from a browser, and finds a `/v1/cell`
 row and column from a latitude and longitude.
 
@@ -63,6 +81,7 @@ ignored.
 | `GET /v1/alerts/{id}` | one alert's full record | same |
 | `GET /v1/storms` | the tropical systems of the live issue (§ Storms) | same |
 | `GET /v1/storms/{storm}` | one storm's tracks | same |
+| `GET /v1/places/search` | places by name, from the origin's place-name service (§ Places) | a day |
 
 Every response carries `x-xue-api` (the build) and `x-xue-ms` (the
 server's own wall time, a diagnostic, not part of the contract). A point
@@ -73,12 +92,12 @@ resolved to.
 
 | Parameter | Required | Meaning |
 |---|---|---|
-| `source` | yes | a Collection id: `gfs`, `ecmwf`, `mrms`, `himawari`, … |
+| `source` | yes | a Collection id: `gfs`, `ecmwf`, `mrms`, `himawari`, …; letters, digits, `-` and `_` only (anything else is `400 invalid_parameter`) |
 | `lat` | yes | degrees, −90 to 90 |
 | `lon` | yes | degrees, −180 to 360; a longitude past 180 wraps onto the same cell |
-| `variables` | no | bundle ids, comma-separated (`tmp2m,wind10m`) or repeated (`variables=tmp2m&variables=wind10m`); the run's first bundle when absent |
+| `variables` | no | bundle ids, comma-separated (`tmp2m,wind10m`) or repeated (`variables=tmp2m&variables=wind10m`); the run's first bundle when absent. A bundle listed twice is read once, and at most 256 distinct bundles may be named (`400 invalid_parameter`, `detail.maxVariables`) |
 | `time` | no | an ISO 8601 instant; the frame nearest to it is returned. Without it the whole axis is |
-| `run` | no | pin a run instead of following the live pointer: a STAC Item id (`gfs.2026092506`, `mrms.2026092509.1455`), a run directory (`mrms.2026092509/1455`) or a run id |
+| `run` | no | pin a run instead of following the live pointer: a STAC Item id (`gfs.2026092506`, `mrms.2026092509.1455`), a run directory (`mrms.2026092509/1455`) or a run id. It must be a run of `source` (`gfs.…` for `source=gfs`), else `400 invalid_parameter` |
 
 The response:
 
@@ -204,9 +223,9 @@ stations (`docs/synop.md`), air-quality stations (`docs/aq.md`), weather
 alerts (`docs/alerts.md`) and tropical cyclones (`docs/tc.md`) share one
 shape on the bucket — a mutable `latest-<product>.json` naming an immutable
 `<product>.<issue>/index.json`, the records beside it addressed by byte
-span — and one shape here: a **list** route that answers the index, and a
-**record** route that answers one station or storm. Each read costs the
-pointer, the index (held in the isolate by its crc) and, for a record, one
+span — and one shape here: a list route that answers the index, and a
+record route that answers one station or storm. Each read costs the
+pointer, the index (held in the process by its crc) and, for a record, one
 ranged request of exactly that record's bytes.
 
 Every product answer opens with the same four fields:
@@ -442,6 +461,22 @@ a lead at which a member has no position is left out of its track, so a
 member that never found the system has an empty `points`. Deterministic
 forecasts and best tracks are passed through as the product writes them.
 
+## Places
+
+`GET /v1/places/search` forwards to a place-name service on the origin's
+own machine. It passes on `q` (the name, required), `lang`, `limit`
+(1 … 100) and `fuzzy` (`1` for near matches) and drops every other
+parameter. The service's status, `Content-Type` and body come back
+unchanged: a `200` is its JSON, `{hits: [...], …}`, and a refused query
+is its own `400` with a plain-text body, not the error document below.
+This API neither reads nor reorders the hits, and their fields are the
+service's, not part of this contract.
+
+An origin without the service (`XUE_API_PLACES_UPSTREAM` unset) answers
+`404 not_found`. One that cannot reach it within 2 s answers
+`502 upstream_failed`. A `200` is cached for a day, since a result changes
+only with the service's data; anything else is `no-store`.
+
 ## Errors
 
 ```json
@@ -462,13 +497,14 @@ forecasts and best tracks are passed through as the product writes them.
 | 404 | `unknown_network` | `network=` names no network of the issue (`detail.available` lists them) |
 | 404 | `unknown_alert` | the issue has no alert in force by that id (`detail.ended` says how it left, when it left with this round) |
 | 404 | `unknown_storm` | no storm, crosswalk entry or alias by that id (`detail.available` lists the storms) |
-| 404 | `not_found` | no such route |
+| 404 | `not_found` | no such route, or `/v1/places/search` on an origin without a place-name service |
 | 403 | `forbidden` | a self-hosted origin set to answer only its proxy (`XUE_API_REQUIRE_HEADER`) was reached without it |
 | 405 | `method_not_allowed` | anything but `GET`, `HEAD`, `OPTIONS` |
 | 422 | `point_off_grid` | the point is outside a regional grid (HRRR, a satellite disk) |
-| 502 | `upstream_failed` | a bucket read failed, or a document in it is not what the profile says |
-| 429 | `rate_limited` | a self-hosted origin's request budget is spent; retry after `Retry-After` seconds (also `detail.retryAfter`). Cached answers are not limited |
+| 502 | `upstream_failed` | a bucket read failed, or a document in it is not what the profile says; the place-name service is unreachable or slower than 2 s |
+| 429 | `rate_limited` | a self-hosted origin's request budget is spent; retry after `Retry-After` seconds (also `detail.retryAfter`). Cached answers and `/v1/places/search` are not limited |
 | 503 | `overloaded` | too many requests are being computed at once (on a self-hosted origin, possibly only this client's, `XUE_API_INFLIGHT_PER_CLIENT`); retry after `Retry-After` seconds |
+| 504 | `upstream_timeout` | a self-hosted origin took longer than 60 s to compute the answer; ask for fewer variables or retry |
 
 Errors are not cached.
 
@@ -476,24 +512,24 @@ Errors are not cached.
 
 - A `200` from any `/v1/` data route is stored in the edge cache of the
   data center that served it, keyed by the full URL, for its `max-age`.
-  A self-hosted origin also keeps it for that long and answers a repeat
-  with the remaining lifetime as `max-age`, so the two layers together
-  never hold an answer longer than one would.
+  The origin also keeps it for that long and answers a repeat with the
+  remaining lifetime as `max-age`, so the two layers together never hold
+  an answer longer than one would.
 - A live answer can therefore lag a new run by up to 30 s (60 s for the
   catalog, the source summaries and the point products), and two data
   centers can briefly answer from different runs. Pin `run=` or `issue=`
   for a stable answer; it caches for a day because a run's or an issue's
   objects never change under it. `/v1/cell` always pins its run.
-- Inside an isolate (or the origin process), the manifest and a product's index are held by their
-  pointer's crc, store documents and shard indices by `path#crc32`, and a
-  station's byte span by `path#crc32:offset+length`. The Collection and
+- Inside the origin process, the manifest and a product's index are held
+  by their pointer's crc, store documents and shard indices by
+  `path#crc32`, and a station's byte span by `path#crc32:offset+length`. The Collection and
   the pointer are read on every uncached request, so the API never names a
   run or an issue the prune jobs have deleted.
 
 ## Limits and attribution
 
-- Requests are rate-limited per IP at the zone. The rule lives in the
-  Cloudflare dashboard, not in this repository.
+- Requests are rate-limited per IP at the zone. The rule is set in the
+  Cloudflare dashboard, outside this repository.
 - There is no key, quota or SLA (see the experimental notice above).
 - The data keep their sources' licences. NOAA products are public domain
   (attribution requested); ECMWF, EUMETSAT and JMA require attribution. The
@@ -508,6 +544,13 @@ Errors are not cached.
   [tzf-dist](https://github.com/ringsaturn/tzf-dist) → `tzf-rs`, which
   compiles it into the server; every link is ODbL. A client that shows or
   republishes those zones keeps that notice with them.
+- `/v1/places/search` answers from a derived database of
+  [Overture Maps](https://docs.overturemaps.org/attribution/) divisions
+  under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/1-0/),
+  © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors,
+  Overture Maps Foundation, with populations © Kontur
+  ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). A client
+  that shows its names keeps that notice with them.
 
 ## Not in this contract
 

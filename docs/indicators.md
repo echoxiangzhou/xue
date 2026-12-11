@@ -54,7 +54,7 @@ indicators/
 
 Three country composites and thirteen sub-regions. A region's weight on a
 grid cell is the soybean physical area on that cell inside the region's
-admin-1 units (§7). Local days are taken at a **fixed** UTC offset per
+admin-1 units (§7). Local days are taken at a fixed UTC offset per
 region, never a time-zone table: the boundary does not move with daylight
 saving (in the United States summer, local civil midnight is 05:00 UTC,
 the indicators' day begins at 06:00 UTC).
@@ -74,8 +74,8 @@ composite a sub-region belongs to, `null` on a composite).
 
 ## 3. Crop calendar
 
-Each region has a **season** window, over which §4.2 accumulates, and a
-**flowering** window inside it (flowering and pod set). Windows are
+Each region has a season window, over which §4.2 accumulates, and a
+flowering window inside it (flowering and pod set). Windows are
 month-day ranges, inclusive at both ends. A season inside one calendar
 year is named by its year (`2027`); one that runs over the new year by
 both (`2026-27`).
@@ -98,8 +98,9 @@ table as `calendar` with its `version` (§8).
 
 ### 4.1 One run: `features/<source>/<yyyy-mm>.jsonl`
 
-Sources: `gfs`, `ecmwf`, `aifs` (0.25° grid) and `ifshres` (0.1° grid),
-each read from its live pointer. Inputs are the `tmp2m` (°C) and `prate`
+Sources: `gfs`, `ecmwf` and `aifs` (0.25° grid), each read from its live
+pointer. `ifshres` (0.1° grid) is still read when named, but its publishing
+is paused and it is out of the default set; its earlier months stay. Inputs are the `tmp2m` (°C) and `prate`
 (mm/h) bundles. A temperature frame is an instant; a rate frame is taken to
 hold over the step that ends at it (`(previous offset, offset]`, the first
 from the run time). GFS's rate is instantaneous and the others' a mean
@@ -129,7 +130,7 @@ A line:
 {"schemaVersion":2,"source":"gfs","run":"2026100806","runTime":"2026-10-08T06:00:00Z",
  "manifest":{"path":"gfs.2026100806/manifest.json","crc32":"1a2b3c4d"},
  "weights":{"version":"1","grid":"0p25","crc32":"…"},"calendar":{"version":"1"},
- "horizon_days":10.0,"frame_step_hours":[[120,1],[240,3]],
+ "horizon_days":16.0,"frame_step_hours":[[120,1],[384,3]],
  "regions":{"us-soy":{"days":[{"date":"2026-10-08","t2m_mean":12.31,…,"complete":true},…],
                       "summary":{"days":7,"precip_sum":14.2,"gdd_sum":21.07,"hot35_days":0.0,"soilw1_change":-0.012}},…}}
 ```
@@ -278,6 +279,10 @@ NOAA CPC's Oceanic Niño Index (`oni.ascii.txt`): the three-month running
 mean of the Niño 3.4 sea surface temperature (`total`, °C) and its
 departure from CPC's moving 30-year base (`anomaly`, °C).
 
+```map {caption="The Niño 3.4 region, 5°S–5°N, 170°W–120°W" height="280px"}
+- {name: "Niño 3.4", box: {south: -5, west: -170, north: 5, east: -120}, text: "CPC averages its sea surface temperature for the ONI"}
+```
+
 `{schemaVersion, id: "oni", name, unit, source: {name, url, license},
 fetches: [{fetched, rows, crc32}], rows: [{season, year, total,
 anomaly}]}`. `rows` is the newest table whole, since CPC revises its last
@@ -291,7 +296,7 @@ One Zarr v3 group per grid (`0p25` for GFS, ECMWF and AIFS, `0p1` for IFS
 HRES, `t126` for CFSv2), built once offline from SPAM 2020 v2r2 soybean
 physical area (`SOYB_A`) and Natural Earth admin-1 polygons, with exact
 area overlap between the SPAM cells and the published cells. Any Zarr v3
-client opens it (`xr.open_zarr(url, consolidated=False)`); the build reads
+client opens it (`xr.open_zarr(url, zarr_format=3, consolidated=False)`); the build reads
 it with NumPy alone, as below.
 
 ```text
@@ -316,7 +321,7 @@ Group attributes:
 
 Arrays:
 
-- `weights`: `float32`, shape `[regions, ny, nx]` over the **whole**
+- `weights`: `float32`, shape `[regions, ny, nx]` over the whole
   published grid, zero outside the region; each region sums to 1.
   `dimension_names` `["region", "lat", "lon"]`, `fill_value` 0. One
   `sharding_indexed` codec with one shard per region: the outer chunk is

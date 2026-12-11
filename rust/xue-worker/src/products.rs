@@ -2,13 +2,13 @@
 //! `issue=` pin, the spatial selection of an index's stations and the ranged
 //! read of one station's line.
 //!
-//! A point product (`docs/sounding.md`, `docs/airport.md`, `docs/synop.md`,
-//! `docs/aq.md`, `docs/alerts.md`, `docs/tc.md`) is a mutable pointer
-//! `latest-<product>.json` naming an immutable `<product>.<issue>/index.json`,
-//! with the records beside it in NDJSON files (or one JSON file per storm)
-//! that the index addresses by byte span. The handlers in `sounding`,
+//! A point product's layout (pointer, index, records addressed by byte span)
+//! is its spec's (`docs/sounding.md`, `docs/airport.md`, `docs/synop.md`,
+//! `docs/aq.md`, `docs/alerts.md`, `docs/tc.md`). The handlers in `sounding`,
 //! `airport`, `stations`, `alerts` and `tc` turn those bytes into the API's
 //! shapes; nothing here knows a product's fields.
+
+use std::rc::Rc;
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -86,7 +86,7 @@ pub struct Issue {
     pub id: String,
     /// The index's directory under the data root, `""` for the root.
     pub dir: String,
-    pub index: Value,
+    pub index: Rc<Value>,
 }
 
 impl Issue {
@@ -189,7 +189,7 @@ pub async fn resolve_issue(
                         product,
                         id: issue.to_owned(),
                         dir,
-                        index,
+                        index: Rc::new(index),
                     })
                 }
                 Err(error) if error.status == 404 => continue,
@@ -213,7 +213,7 @@ pub async fn resolve_issue(
                 error
             }
         })?;
-    let index: Value = data.json_cached(&pointer.path, &pointer.crc32).await?;
+    let index: Rc<Value> = data.json_cached(&pointer.path, &pointer.crc32).await?;
     let dir = pointer
         .path
         .rsplit_once('/')
@@ -229,7 +229,7 @@ pub async fn resolve_issue(
 }
 
 /// One station's line, sliced by the span the index gives and parsed. The
-/// file is immutable for its crc, so the slice is held in the isolate.
+/// file is immutable for its crc, so the slice is held in the process.
 pub async fn read_slice(
     data: &Data,
     path: &str,

@@ -1,19 +1,23 @@
+import { FORECAST_VARIABLE_IDS } from "../data/bundleids";
 import {
   FORECAST_MODEL_IDS,
+  FORECAST_MODELS,
   type ForecastBundleId,
   type ForecastModelId,
   isBundleVariableId,
   isCaseOnlyModel,
+  isObservationModel,
   isServedModel,
   liveModelIds,
   pageModelIds,
   type ResolutionPreference,
   VOLUME_BUNDLE_LEVELS,
 } from "../data/manifest";
-import { hasModelPage, legacyModelLocation, modelForAlias, modelFromPathname, modelPathname } from "../data/modelpaths";
+import { hasModelPage, modelFromParam, modelFromPathname, modelPathname } from "../data/modelpaths";
 import { isPressureBundle, type PressureBundleId } from "../data/pressure";
 import { variableIds, variableSpec } from "../data/variables";
 import type { SectionLine } from "../features/crosssection/types";
+import { swipeComparable } from "../features/swipe/swipe";
 import { type Accumulation, accumulationParam, parseAccumulation } from "../features/totals/accumulation";
 import { gibsLayer } from "../products/gibs/gibs";
 import { GLOBE_MIN_ZOOM } from "../render/projection";
@@ -132,22 +136,15 @@ export function modelPathIds(): ReadonlySet<string> {
 export function parseModelFromSearch(search: string): ForecastModelId {
   const model = new URLSearchParams(search).get("model");
   if (model === null) return DEFAULT_MODEL;
-  const id = modelForAlias(model);
+  const id = modelFromParam(model);
   return id !== null && liveIds().has(id) ? id : DEFAULT_MODEL;
 }
 
 /** Model requested by the page URL: the path's (`/hrrr`, `/ja/hrrr`) first, then
- * `?model=` — a dataset with no page (`NO_PAGE_MODEL_IDS`), or an old link
- * not yet moved to its path (`legacyModelUrl`) —
- * then the default. */
+ * `?model=` (a dataset with no page, `NO_PAGE_MODEL_IDS`, lives there), then
+ * the default. */
 export function parseModelFromLocation(pathname: string, search: string): ForecastModelId {
   return modelFromPathname(splitLocalePath(pathname).path, modelPathIds()) ?? parseModelFromSearch(search);
-}
-
-/** The address an old `?model=` link is rewritten to on boot
- * (`modelpaths.ts`), or null when the URL is fine as it is. */
-export function legacyModelUrl(pathname: string, search: string): string | null {
-  return legacyModelLocation(pathname, search, modelPathIds());
 }
 
 /** The path a live view of `model` is written at within the page's
@@ -171,11 +168,65 @@ export function searchForLiveModel(search: string, model: ForecastModelId): stri
   return `?${params.toString()}`;
 }
 
+/** The cycle `?run=` pins the live view to (`2026120512`), or null for the
+ * live run. Only the shape is checked here: a cycle the bucket no longer
+ * keeps opens the live run, which the run picker says (`runpicker.ts`). */
+export function parseRunFromSearch(search: string): string | null {
+  const run = (new URLSearchParams(search).get("run") ?? "").trim();
+  return /^[0-9]{10}$/.test(run) ? run : null;
+}
+
+/** The given query string with `run` named, or without it for the live
+ * run. */
+export function searchWithRun(search: string, run: string | null): string {
+  const params = new URLSearchParams(search);
+  if (run === null) params.delete("run");
+  else params.set("run", run);
+  return `?${params.toString()}`;
+}
+
+/** The other side of a swipe comparison (`swipeview.ts`): a forecast
+ * model's cycle (`?vs=gfs.2026120612`) or its live run (`?vs=ecmwf`). */
+export interface CompareTarget {
+  model: ForecastModelId;
+  run: string | null;
+}
+
+/** The comparison `?vs=` names, or null for none: a live dataset this build
+ * serves that a comparison can hold (`swipeComparable`: a forecast, or a
+ * radar window by the fields the registry says it publishes). A window has
+ * no cycle to name, so it is its live run alone. As with `?run=`, only a
+ * cycle's shape is checked here. */
+export function parseCompareFromSearch(search: string): CompareTarget | null {
+  const value = (new URLSearchParams(search).get("vs") ?? "").trim().toLowerCase();
+  const match = /^([a-z0-9]+)(?:\.([0-9]{10}))?$/.exec(value);
+  if (!match) return null;
+  const model = modelFromParam(match[1]!);
+  if (model === null || !liveIds().has(model)) return null;
+  const info = FORECAST_MODELS[model];
+  const bundles = info.coreBundles ?? FORECAST_VARIABLE_IDS;
+  if (!swipeComparable({ observation: info.observation === true, mosaic: info.mosaic === true, bundles })) return null;
+  if (isObservationModel(model) && match[2] !== undefined) return null;
+  return { model, run: match[2] ?? null };
+}
+
+/** `?vs=`'s spelling of a comparison. */
+export function compareParam(target: CompareTarget): string {
+  return target.run === null ? target.model : `${target.model}.${target.run}`;
+}
+
+/** The given query string with the comparison named, or without one. */
+export function searchWithCompare(search: string, target: CompareTarget | null): string {
+  const params = new URLSearchParams(search);
+  if (target === null) params.delete("vs");
+  else params.set("vs", compareParam(target));
+  return `?${params.toString()}`;
+}
+
 /** Showcase case requested by the page URL (`/showcase/<id>`,
- * `/ja/showcase/<id>`), or null for the live feed. On the site a link from
- * before (`/?case=<id>`) has been moved to the path on boot (`i18n.ts`);
- * a build with no case pages (`i18n.ts::LANGUAGE_PATHS`) names the case
- * in the query, read here second. A case pins its own model and run, so
+ * `/ja/showcase/<id>`), or null for the live feed. A build with no case
+ * pages (`i18n.ts::LANGUAGE_PATHS`) names the case in the query, read here
+ * second. A case pins its own model and run, so
  * `model` is ignored while one is open. */
 export function parseCaseFromLocation(pathname: string, search: string): string | null {
   const fromPath = caseFromPath(splitLocalePath(pathname).path);
@@ -494,7 +545,7 @@ export function parseBackendFromSearch(search: string): DataBackend {
 export function parseVariableFromSearch(search: string): ForecastBundleId | null {
   const params = new URLSearchParams(search);
   const model = params.get("model");
-  if (model !== null && modelForAlias(model) === null) return null;
+  if (model !== null && modelFromParam(model) === null) return null;
   const type = params.get("type");
   if (type === null) return null;
   return resolveType(type);
@@ -883,52 +934,5 @@ export function searchWithTc(search: string, state: TcUrlState): string {
   else params.delete("tcmodel");
   if (state.members && !state.off) params.set("tcmembers", "on");
   else params.delete("tcmembers");
-  return `?${params.toString()}`;
-}
-
-/** The coordinate grids drawn over the map, in the order the settings
- * sheet and `?grid=` list them: degrees first, as the coordinate formats
- * (`mapprefs.ts::COORDINATE_FORMATS`) list them, so the two rows line up. */
-export const GRID_KINDS = ["latlon", "mgrs", "utm", "gars", "bng"] as const;
-export type GridKind = (typeof GRID_KINDS)[number];
-
-/** Which grids are on:
- * - `mgrs`, the Military Grid Reference System: zones, 100 km squares and
- *   their kilometre lines, as the GSI's UTM grid draws them;
- * - `utm`, the same zones and lines numbered as UTM eastings and northings;
- * - `gars`, the Global Area Reference System: 30′ cells, 15′ quadrants and
- *   5′ keypads;
- * - `bng`, the Ordnance Survey's British National Grid, over Great Britain;
- * - `latlon`, parallels and meridians. */
-export type GridState = Record<GridKind, boolean>;
-
-export const NO_GRID: GridState = { mgrs: false, utm: false, gars: false, bng: false, latlon: false };
-
-/** Whether any grid is on. */
-export function anyGrid(grid: GridState): boolean {
-  return GRID_KINDS.some((kind) => grid[kind]);
-}
-
-/** `?grid=mgrs`, `?grid=utm,latlon`, … (any of `GRID_KINDS`, comma
- * joined); `null` when the link names no grid, so the viewer's stored
- * choice decides, and `?grid=off` draws none. Unknown tokens are skipped. */
-export function parseGridFromSearch(search: string): GridState | null {
-  const value = new URLSearchParams(search).get("grid");
-  if (value === null) return null;
-  const tokens = new Set(value.split(",").map((token) => token.trim().toLowerCase()));
-  return Object.fromEntries(GRID_KINDS.map((kind) => [kind, tokens.has(kind)])) as GridState;
-}
-
-/** The grids as `?grid=` writes them (`off` for none). */
-export function formatGrid(grid: GridState): string {
-  const tokens = GRID_KINDS.filter((kind) => grid[kind]);
-  return tokens.length === 0 ? "off" : tokens.join(",");
-}
-
-/** The given query string carrying the grids; none writes nothing. */
-export function searchWithGrid(search: string, grid: GridState): string {
-  const params = new URLSearchParams(search);
-  if (!anyGrid(grid)) params.delete("grid");
-  else params.set("grid", formatGrid(grid));
   return `?${params.toString()}`;
 }

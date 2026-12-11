@@ -3,13 +3,14 @@
 some golden exercises. The goldens are what the writers produce: the point
 products' (``tests/prepare_<product>_golden.py``), the frozen container
 corpus the Rust decoder reads (``tests/fixtures/v1/``), the committed
-stores (``indicators/store``, ``river/network``, ``column``), and what this test builds
+stores (``indicators/store``, ``river/network``, ``column``), the STAC Items
+of ``tests/prepare_stac_fixture.py``, and what this test builds
 in a scratch directory without GDAL: the synthetic run the shell's tests
 play (``tests/prepare_web_fixture.py``), a rolling window cut into segments
 (``tests/test_segments.py``'s round), a polar store from the nexrad
 fixture's sweeps, a tropical cyclone archive with its scores, and an
 alerts archive folded from the alerts goldens' rounds. They are what the
-shell's, the Rust decoder's and the API worker's tests read, so
+shell's, the Rust decoder's and the data API's tests read, so
 this is where the three meet the one contract."""
 
 from __future__ import annotations
@@ -130,6 +131,8 @@ GOLDENS: dict[str, tuple[tuple[str, str], ...]] = {
         (JSON, BUILT + "web/section/columns.zarr/zarr.json"),
     ),
     "network-group": ((JSON, "river/network/*.zarr/zarr.json"),),
+    "stac-item": ((JSON, "stac/*.item.json"),),
+    "stac-itemcollection": ((JSON, "stac/items.json"),),
     "polar-group": ((JSON, BUILT + "polar/*.zarr/zarr.json"),),
 }
 """Schema → the goldens it holds."""

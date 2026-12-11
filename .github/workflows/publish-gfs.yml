@@ -1,13 +1,13 @@
 name: publish gfs
 
-# NOAA GFS 0.25° (pgrb2.0p25), hourly to F120 and 3-hourly to F240 — the
+# NOAA GFS 0.25° (pgrb2.0p25), hourly to F120 and 3-hourly to F384 — the
 # default dataset, published from all four daily cycles. The whole pipeline
 # lives in the reusable publish.yml; this file only owns the schedule and the manual knobs.
 
 on:
   schedule:
-    # Cycles run at 00/06/12/18 UTC and the F240 file lands roughly four to
-    # five hours later.
+    # Cycles run at 00/06/12/18 UTC and the F384 file lands five hours and ten to
+    # fifteen minutes later; a cycle that lands late is the second pass's.
     - cron: "20 5,11,17,23 * * *"
     # A second idempotent pass: a mirror read that times out fails one
     # bundle job and with it the whole run. publish.yml exits early when the
@@ -25,9 +25,9 @@ on:
         options: [balanced, quality, compact]
         default: balanced
       keep:
-        description: "Published runs to keep on R2 (1 = live run only)"
+        description: "Published runs to keep on R2 (2 = the live run and the one before it)"
         type: string
-        default: "1"
+        default: "2"
       force:
         description: "Rebuild even when R2 already serves this run"
         type: boolean
@@ -58,7 +58,7 @@ jobs:
       model: gfs
       run: ${{ inputs.run || 'latest' }}
       profile: ${{ inputs.profile || 'balanced' }}
-      keep: ${{ inputs.keep || '1' }}
+      keep: ${{ inputs.keep || '2' }}
       force: ${{ inputs.force || false }}
       dry_run: ${{ inputs.dry_run || false }}
     secrets: inherit

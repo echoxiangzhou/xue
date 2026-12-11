@@ -21,13 +21,17 @@ import {
   lapseWeight,
 } from "../render/layer";
 import { type TileRect, viewportTileRects } from "../render/tiles";
+import type { RunEnd, RunLifetime, Scope } from "../ui/scope";
 
 /** What the relief correction reads off the page: the map, the run and the
  * primary session (live, through getters), and the session functions it
  * opens and decodes its own bundles with. */
 export interface ReliefDeps {
   /** The page state this controller reads (`pagestate.ts`). */
-  readonly page: Readonly<Pick<PageState, "activeFrameIndex" | "activeSession" | "initializeSequence" | "manifest">>;
+  readonly page: Readonly<Pick<PageState, "activeFrameIndex" | "activeSession" | "manifest">>;
+  /** The run lifetime (`scope.ts`): the ground's fields are taken up
+   * only into the run they were opened for. */
+  readonly runs: Pick<RunLifetime, "current">;
   readonly map: MaplibreMap;
   readonly sceneApplied: boolean;
   readonly sessionOffsetForLead: (session: VariableSession, seconds: number) => number | null;
@@ -43,7 +47,7 @@ export interface ReliefDeps {
     hour: number,
     tiles?: TileRect[] | null,
   ) => void;
-  readonly loadVariable: (variableId: ForecastBundleId, sequence: number, role: "probe") => Promise<VariableSession>;
+  readonly loadVariable: (variableId: ForecastBundleId, run: Scope<RunEnd>, role: "probe") => Promise<VariableSession>;
 }
 
 /** The relief controller: opens the run's orography and the isobaric
@@ -105,10 +109,10 @@ export function createRelief(deps: ReliefDeps) {
       return;
     }
     if (relief && relief.session === orography) return;
-    const sequence = deps.page.initializeSequence;
-    void loadVariable("orog", sequence, "probe")
+    const scope = deps.runs.current();
+    void loadVariable("orog", scope, "probe")
       .then((opened) => {
-        if (sequence !== deps.page.initializeSequence) return;
+        if (!scope.live) return;
         relief = { session: opened, plane: null };
         const offset = frameOffsets(opened.metadata.time)[0] ?? 0;
         requestDecode(opened, opened.variable, offset);
@@ -215,11 +219,11 @@ export function createRelief(deps: ReliefDeps) {
       .flatMap((level) => [level.temperature, level.height])
       .filter((id) => residentSession(id) === undefined);
     if (missing.length > 0) {
-      const sequence = deps.page.initializeSequence;
+      const scope = deps.runs.current();
       for (const id of missing) {
-        void loadVariable(id, sequence, "probe")
+        void loadVariable(id, scope, "probe")
           .then(() => {
-            if (sequence === deps.page.initializeSequence) syncLapse();
+            if (scope.live) syncLapse();
           })
           .catch((error: unknown) => {
             if (error instanceof DOMException && error.name === "AbortError") return;

@@ -35,7 +35,7 @@ from tests._support import (
 from xuebuild import binconvert, hkonowcast
 from xuebuild.errors import DownloadError
 from xuebuild.feeds import HkoNowcast, fetcher
-from xuebuild.fetch import observation_window_start, resolve_run
+from xuebuild.fetch.runs import observation_window_start, resolve_run
 from xuebuild.idx import ByteRange
 from xuebuild.model import GfsRun
 from xuebuild.sources import source_spec
@@ -193,7 +193,7 @@ class WindowTests(TempRoot, unittest.TestCase):
             self.assertEqual(url, hkonowcast.URL)
             return data[byte_range.start : byte_range.end + 1]
 
-        with mock.patch("xuebuild.fetch.fetch_range", side_effect=fetch_range):
+        with mock.patch("xuebuild.http.fetch_range", side_effect=fetch_range):
             self.assertEqual(resolve_run("latest", hours=3, model="hkonowcast").id, "2026111213")
             self.assertEqual(resolve_run("2026111213", hours=3, model="hkonowcast").id, "2026111213")
             # Only the newest issue is served: an earlier window cannot be fetched.

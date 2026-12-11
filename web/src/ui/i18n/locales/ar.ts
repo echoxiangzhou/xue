@@ -2,7 +2,7 @@
  *
  * Modern Standard Arabic, for readers in the Gulf. The shell is not mirrored:
  * the layout reads left to right in every locale, and each text box takes its
- * direction from its own first strong character (`style.css`, `:lang(ar)`).
+ * direction from its own first strong character (`ui/base.css`, `:lang(ar)`).
  * Arabic has no letter case, so the uppercase code glosses are short Arabic
  * words; the rail glyphs keep the Latin WMO symbols and the pressure centers
  * keep H / L, as the NCM's synoptic charts do. A count never inflects its
@@ -217,7 +217,6 @@ export const ar: Record<MessageKey, string> = {
   modelGroupPages: "المطارات والعواصف",
   airportIndexHeading: "طقس المطارات",
   fieldGroupOther: "أخرى",
-  fieldGroupImagery: "الصور اليومية: NASA GIBS",
   gibsTrueColor: "حقيقي",
   gibsFalseColor: "حرائق",
   gibsTipTrue: "ألوان حقيقية",
@@ -250,8 +249,6 @@ export const ar: Record<MessageKey, string> = {
   creditsSilam: "توقعات جودة الهواء: FMI SILAM v6.1 عالمي 0.2°، CC BY 4.0",
   creditsCfs: "توقعات موسمية: CFSv2، مدى 9 أشهر، كل 6 ساعات",
   creditsEcmwf: "يتضمن بيانات معدّلة من ECMWF، CC BY 4.0",
-  creditsIfsHres:
-    "مقتبس من ECMWF IFS من إعداد ECMWF، بترخيص CC BY 4.0؛ عبر Open-Meteo؛ IFS HRES نحو 9 km، أعيد تشكيله إلى 0.1°",
   creditsMrms: "أرصاد الرادار: MRMS، الولايات المتحدة المتصلة",
   creditsNexrad: "رادار موقع منفرد: الانعكاسية الأساسية والسرعة، الولايات المتحدة",
   creditsJma: "هطول الرادار: التنبؤ الآني من JMA، اليابان (أعيد تشكيل الشبكة)",
@@ -276,12 +273,31 @@ export const ar: Record<MessageKey, string> = {
   creditsPeaks: "أسماء القمم الجبلية وارتفاعاتها: CC0",
   creditsTimezones:
     "المناطق الزمنية للنقاط المثبّتة والحالات: © مساهمو OpenStreetMap عبر timezone-boundary-builder وtzf-dist وtzf-rs وtzf-wasm ‏(ODbL)",
+  creditsPlaces:
+    "البحث عن الأماكن: التقسيمات الإدارية من Overture Maps (ODbL)، © مساهمو OpenStreetMap، Overture Maps Foundation؛ السكان من Kontur (CC BY 4.0)",
   creditsDocs: "المواصفات وملاحظات المطورين وواجهة Rust البرمجية (بالإنجليزية)",
   creditsCode: "",
   creditsLicences: "تراخيص البرمجيات والبيانات المضمّنة",
   caseTag: "حالة",
   caseSummaryAria: "ملخص الحالة",
   runCycle: "دورة النموذج",
+  runLatest: "الأحدث",
+  runNotLatest: "ليست الأحدث",
+  runUpdated: "تم تحديث البيانات",
+  runUpdatedNow: "الآن دورة {run}",
+  runUpdatedDropped: "لم تعد دورة {old} محفوظة · وقت الصلاحية نفسه",
+  swipe: "سحب",
+  swipeExit: "إغلاق المقارنة",
+  swipeActive: "قيد المقارنة",
+  swipeMissing: "لا يوجد هذا الحقل",
+  swipeGone: "لم تعد {run} محفوظة · أُغلقت المقارنة",
+  swipeSplitAria: "حدّ المقارنة",
+  swipeWithAria: "قارن مع {name}",
+  swipeOverlap: "لدى B بيانات: {span}",
+  swipeNoOverlap: "لا توجد فترة مشتركة",
+  swipeZrRate: "شدة المطر بوحدة dBZ (Z-R)",
+  swipeZrReflectivity: "الانعكاسية كشدة مطر (Z-R)",
+  swipeZrTitle: "محوّل بعلاقة Marshall–Palmer، Z = 200R^1.6",
   recordSpan: "مدى السجل",
   latestObservation: "أحدث رصد",
   latestNowcast: "أحدث تنبؤ آني",
@@ -366,7 +382,12 @@ export const ar: Record<MessageKey, string> = {
   coordsLatlon: "عرض / طول",
   viewLocateAria: "إظهار موقعي",
   viewLocateFailed: "الموقع غير متاح",
+  placeSearchAria: "ابحث عن مكان",
+  placeSearchPlaceholder: "مدينة أو منطقة أو بلد",
+  placeSearchEmpty: "لم يُعثر على أي مكان",
+  placeSearchFailed: "البحث عن الأماكن غير متاح",
   viewGlobeAria: "الكرة الأرضية",
+  viewMoreAria: "المزيد من أدوات الخريطة",
   viewTerrainAria: "تضاريس ثلاثية الأبعاد",
   viewContoursAria: "خطوط الكنتور",
   viewResetNorthAria: "إعادة الاتجاه إلى الشمال",
@@ -610,7 +631,6 @@ export const ar: Record<MessageKey, string> = {
   varLabelRelvAtLevel: "الدوامية النسبية عند {level} hPa",
   varLabelThetaeAtLevel: "درجة الحرارة الكامنة المكافئة عند {level} hPa",
   varLabelCatAtLevel: "اضطراب الهواء الصافي عند {level} hPa (EDR)",
-  legendSubtropicalHigh: "خط 588",
   webglUnavailable: "لا يوفر هذا المتصفح سياق WebGL2",
   pointerRequestFailed: "أعاد طلب المؤشر الحي HTTP {status}",
   manifestRequestFailed: "أعاد طلب البيان HTTP {status}",
@@ -643,11 +663,7 @@ export const ar: Record<MessageKey, string> = {
   showcaseLink: "حالات",
   showcaseBack: "← كل الحالات",
   showcaseHome: "التوقعات الحية",
-  showcaseTitle: "معرض الحالات",
   showcaseHeading: "أحداث جوية معادة",
-  showcaseArchive: "أرشيف",
-  showcaseIntro:
-    "كل حالة شريحة من حدث جوي سابق واحد — دورة توقعات مؤرشفة أو أرصاد — مرّت عبر المرمّز نفسه، ومقتطعة على المنطقة والساعات التي وقع فيها.",
   showcaseMetaDescription:
     "إعادة عرض أحداث جوية سابقة: مجموعات بيانات توقعات ورادار مقتطعة للأعاصير والعواصف المطرية وموجات الحر وغيرها",
   showcaseLoading: "جارٍ تحميل فهرس الحالات",
@@ -662,7 +678,6 @@ export const ar: Record<MessageKey, string> = {
   showcaseRegionLabel: "المنطقة",
   showcaseGridLabel: "الشبكة",
   showcaseSizeLabel: "الحجم",
-  showcaseVariablesLabel: "الحقول",
   showcaseHours: "{count} h",
   showcaseCaseAria: "فتح الحالة {title}",
   showcaseListAria: "قائمة حالات المعرض",
@@ -701,7 +716,6 @@ export const ar: Record<MessageKey, string> = {
     "قبل عصر الأقمار الصناعية الحديث (1980 في IBTrACS) تكون المسارات والشدات أقل يقينًا. العواصف بلا سرعة رياح في هذا الموسم: {missing} من {count}.",
   tcHistoryDuplicateNote:
     "تنبّه IBTrACS إلى أن بعض العواصف قبل 1950 لم تُطابَق، فقد تظهر العاصفة الواحدة عدة مرات ويتضخم العدد.",
-  tcPageTitle: "إعصار مداري سابق",
   tcPageMetaDescription: "إعصار مداري سابق: أفضل مسارات المراكز، وكل توقع مؤرشف صدر له، ومقدار خطأ كل منها.",
   tcPageLoading: "جارٍ تحميل العاصفة",
   tcPageMissing: "لا توجد عاصفة مؤرشفة باسم {id}",
@@ -751,7 +765,6 @@ export const ar: Record<MessageKey, string> = {
   radarTileTip: "رادار محطة منفردة",
   varRadarSite: "محطة",
   glyphRadarSite: "D",
-  radarProductAria: "منتج الرادار",
   radarLatest: "الأحدث",
   radarCloseAria: "العودة إلى الفسيفساء",
   radarReflectivity: "الانعكاسية",
@@ -916,16 +929,13 @@ export const ar: Record<MessageKey, string> = {
   compareLink: "مقارنة",
   compareTitle: "مقارنة التوقعات",
   compareHeading: "مقارنة النماذج",
-  compareEyebrow: "نقطة",
   compareIntro:
     "كل نماذج التوقعات الحية عند نقطة واحدة وعلى توقيت واحد: ما تقوله كل دورة للساعات القادمة، بجانب تقارير أقرب مطار.",
-  compareMetaDescription:
-    "قارن توقعات GFS وECMWF وAIFS وIFS HRES وHRRR عند نقطة واحدة، ساعة بساعة، مع تقارير METAR لأقرب مطار.",
+  compareMetaDescription: "قارن توقعات GFS وECMWF وAIFS وHRRR عند نقطة واحدة، ساعة بساعة، مع تقارير METAR لأقرب مطار.",
   compareLatitude: "خط العرض",
   compareLongitude: "خط الطول",
   compareLocate: "استخدم موقعي",
   compareLocateFailed: "الموقع غير متاح",
-  compareOnMap: "على الخريطة",
   compareSpan5: "5 أيام",
   compareSpan15: "15 يومًا",
   compareFieldsAria: "الحقول المراد مقارنتها",
@@ -940,14 +950,12 @@ export const ar: Record<MessageKey, string> = {
   compareHidden: "النماذج المخفية",
   compareRun: "الدورة",
   compareObservationsFrom: "تقارير {icao}",
-  compareNoAirport: "لا مطار ضمن 40 km",
   compareHours: "الساعات",
   compareNow: "الآن",
   compareCells: "كل قيمة هي خلية شبكة النموذج نفسه الأقرب إلى النقطة، دون أي استيفاء؛ والأوقات بتوقيتك المحلي.",
   metricsMetaDescription:
     "متى أصبحت كل دورة توقعات متاحة، مقيسة من مسارات عمل النشر: التأخر بعد وقت الدورة، والدورات المفقودة، وما كان متاحًا عند إغلاق سوق اليوم التالي في ERCOT.",
   metricsHeading: "وصول الدورات",
-  metricsEyebrow: "مقيس",
   metricsIntro:
     "متى أصبحت كل دورة توقعات متاحة على هذا الموقع، مقروءة من سجلات مسارات عمل النشر نفسها: لحظة كتابة المؤشر الحي، وكم مضى عليها بعد وقت دورة النموذج.",
   metricsNotSla: "هذه قياسات، لا مستوى خدمة: لا يلتزم this platform بأي توافر.",

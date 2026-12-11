@@ -5,7 +5,7 @@ differs, and what the rest of the system relies on. What a source publishes
 (grid, axis, cadence, variables) is in [`docs/sources.md`](../sources.md).
 `xuebuild/sources.py` (`SourceSpec`) is the registry; the native encoder
 reads it as `rust/xue/registry.json`, and the shell's mirror is
-`FORECAST_MODELS` in `web/src/data/manifest.ts`. The conversion itself is in
+`FORECAST_MODELS` in `web/src/data/models.ts`. The conversion itself is in
 [pipeline.md](pipeline.md), the delivery contract in
 [delivery.md](delivery.md), and the satellite fetch stage in
 [../satellite.md](../satellite.md).
@@ -66,7 +66,7 @@ bound on `--hours` is `MAX_FORECAST_HOURS`, derived from the registry.
 **Rolling windows and rounds.** An observation run is a window named by its
 first hour (`window_hours`, the `--hours` default), and `cadence_seconds`
 makes the window's slots the axis, so `unitSeconds` is the cadence.
-`--run latest` resolves (`fetch.py::resolve_run`, `latest_observation_slot`
+`--run latest` resolves (`fetch/runs.py::resolve_run`, `latest_observation_slot`
 asking the source's feed, `observation_window_start`) to the window whose last
 hour holds the newest frame. Where a window starts is the feed's answer
 (`Feed.window_start`): the plain rule is the hour `hours - 1` before the
@@ -74,7 +74,7 @@ newest frame, and a feed whose window cannot reach that far back (the
 aurora cache, an HKO issue) starts it at its first frame's hour, since the
 run id must be the manifest's run time. The same run is rebuilt as frames arrive, so
 each build takes `--round HHMM` and lands in `<model>.<run>/<HHMM>/` with a
-`window.json` (`fetch.py::window_summary`). A new round is a new
+`window.json` (`fetch/shared.py::window_summary`). A new round is a new
 directory, because nothing is overwritten under an unchanged `?v=`
 ([publishing.md](publishing.md)). A round is: newest frame vs
 the live `window.json` → build → `make upload-r2 … ROUND=` →
@@ -90,7 +90,7 @@ shell treats a changed `manifestCrc32` on the pointer as a new run
 
 **Feeds.** `SourceSpec.feed` names the family a source is fetched
 through, a key of `xuebuild/feeds.py::FEEDS`. Its fetcher answers the four
-questions `fetch.py` asks of a source — the object of a forecast hour
+questions the fetch asks of a source — the object of a forecast hour
 (`object_url`), whether a run has landed (`is_complete`), an observation's
 newest frame (`latest_slot`) and the run's download (`fetch_run`) — so
 nothing in the fetch tests a source id. A family is an upstream service and
@@ -105,8 +105,9 @@ feeds (`FrameFeed`, whose frames `fetch_frame` writes); `noaa-cfs`,
 `efaswb`, `era5`, `cams`). What a family needs to tell its sources apart
 comes from their own fields (`platform`, `open_meteo`, `companion_files`)
 or a table in the family's code (`ECMWF_OPEN_DATA_MODELS`). The families'
-code stays in `fetch.py` beside the request, range and index helpers;
-`feeds.py` only says which of it serves which question.
+code is a module of `xuebuild/fetch/` (one per family; `runs.py` holds
+what they share), over the request core in `xuebuild/http.py`; `feeds.py`
+only says which of it serves which question.
 
 **Packing.** `SourceSpec.packing` is `published` (GDAL reads the records as
 they come), `ccsds`: CCSDS/AEC (DRS template 5.42), which GDAL builds
@@ -158,7 +159,7 @@ a Lambert conformal projection is published as it is: `GridInfo.projection`
 replaces the regular fields, the bundle is schemaVersion 4, and
 `grid_relative_winds` turns its wind pairs next to `derive_vector` (HRRR, below).
 A regular Gaussian grid keeps the regular fields GDAL reports, and `gaussian_n`
-adds what its rows really are (`GridInfo.gaussian`, the `grid.gaussian` block and
+adds what its rows are (`GridInfo.gaussian`, the `grid.gaussian` block and
 the store's `latitude` coordinate). `docs/encoder.md`, "Native grids", has the
 arithmetic. `fill_values` fold
 sentinels to the codebook bottom before unit conversion; the format has no
@@ -205,10 +206,11 @@ their own (`cat_calibration`): on the same runs IFS's ln TI1 mean sits about
 0.25 below GFS's at every level.
 
 The cycle's ensemble products are a second companion, `ep`: not an object
-per step but one per cycle, `enfo/<cycle>-240h-enfo-ep.grib2` with its
+per step but two per cycle, `enfo/<cycle>-240h-enfo-ep.grib2` with the steps
+to F240 and `-360h-enfo-ep.grib2` with those from F246 on, each with its
 `.index`, written for the 00 and 12 cycles about an hour after `oper`
-(`fetch.py::ecmwf_ensemble_products_url`; the run waits for it, since a
-companion object is part of completeness, and its index is read once per
+(`fetch/ecmwf.py::ecmwf_ensemble_products_url`; the run waits for both, since a
+companion object is part of completeness, and an index is read once per
 process). Records are picked by the line's `type` and `step` as well as its
 `param` (`idx.py::ecmwf_ensemble_selector`): `es` at the frame's hour for a
 spread, `ep` with the 24-hour window ending at the frame for a probability.
@@ -216,7 +218,7 @@ Published beside the deterministic fields: `prmslsd`, `hgt500sd`,
 `tmp850sd` (each after its centre, on the run's axis from the analysis) and
 `apcp24gt1` … `apcp24gt100` (after `prate`), whose windows end every 12
 hours from F024 (`variable_first_hours` + `variable_step_hours`), so each
-probability bundle is on a `time_<id>` axis of 19 frames. ECMWF writes the
+probability bundle is on a `time_<id>` axis of 29 frames. ECMWF writes the
 spread as code-table-4.7 code 2, the sea-level pressure spread as 0/3/0
 and the probabilities on 0/1/52 with an unscaled limit: each is one more
 `template-ensemble` rule on the id `cmageps` already publishes, so the two
@@ -231,7 +233,7 @@ and, pending a refit on 0.1° runs, the `cat_calibration` — at `ifshres`'s
 grid, tile and two-rung ladder. What differs is the fetch: at 0.1° the
 `oper` stream is split into a `-sfc` object (every surface and soil
 record) and a `-pl` one (the pressure levels), and the `wave` stream is
-one object suffixed `-sfc` (`fetch.py::EcmwfOpenData`, `split`). The
+one object suffixed `-sfc` (`fetch/ecmwf.py::EcmwfOpenData`, `split`). The
 fetcher picks each record's object by its level type
 (`ecmwf_object_part`), loads each `.index` once per frame and assembles
 one GRIB per step in source order, so the converter sees the same frame
@@ -240,10 +242,10 @@ both ends. The 06/18 cycles reach 144 h here (90 h at 0.25°,
 `short_cycle_hours`), so `latest` skips them only past that.
 
 **aifs.** ECMWF's AIFS Single, fetched by the IFS path under another model
-directory (`fetch.py::ECMWF_OPEN_DATA_MODELS`, `aifs-single` beside `ifs`),
+directory (`fetch/ecmwf.py::ECMWF_OPEN_DATA_MODELS`, `aifs-single` beside `ifs`),
 landing ~5.5 h after each cycle. Its open data encodes five fields unlike
 IFS, each a `RecordAlternate` under the GFS identity: `tp` as WMO 0/1/52 in
-**kg/m² (mm)** rather than local 0/1/193 in metres (the
+kg/m² (mm) rather than local 0/1/193 in metres (the
 `precipitation-accumulation` rule's millimetre spellings, mirrored in
 `inspect.rs`), `tcc` as
 WMO 0/6/1 in percent, and the three layer clouds on the ECMWF layer
@@ -303,7 +305,7 @@ ends prove a run. The grid is NCEP 218, tangent at 25°N and centred on 95°W
 (614 × 428 at 12 191 m), read out of GDAL's WKT like HRRR's; the tile is
 16 × 16 cells, the 195 km an HRRR tile covers. `TCDC` is on NCEP's surface
 200, an alternate CFSv2 already needed. Both `PRMSL` and `MSLET` are there
-and the first phrase wins. The files carry no `PRATE`. `APCP` is the total
+and the first phrase that matches is used. The files carry no `PRATE`. `APCP` is the total
 since the start of a window that restarts every twelve hours (`0-5 hour
 acc` at F05, `12-13 hour acc` at F13; an empty `0-0 hour acc` at the
 analysis, which is not read), the fourth way precipitation arrives
@@ -346,15 +348,15 @@ unrestricted). One NetCDF per lead time,
 `Z_NAFP_C_BABJ_<YYYYMMDDHH>0000_P_CEMC-CMA-CW-DUST_15KM_ASIA-<HHH>00.nc`
 (the last five digits are hours × 100), 105 per run, about 112 MB each,
 landing about 07:15–07:30Z (00Z) and 19:15–19:20Z (12Z); the caches keep a
-few days. Two WIS2 global caches carry them and **neither is complete on
-its own**: the Met Office/NOAA cache (`XUE_CMADUST_NOAA_CACHE_URL`, the
+few days. Two WIS2 global caches carry them and neither is complete on
+its own: the Met Office/NOAA cache (`XUE_CMADUST_NOAA_CACHE_URL`, the
 name under a fixed prefix) and JMA's (`XUE_CMADUST_JMA_CACHE_URL`, the name
 under a directory of the same name and an upload stamp, so a key is known
 only from a listing). `xuebuild/cmadust.py` lists the run's prefix on
 both, ignores keys that are not a whole `.nc` (partial uploads carry a
 numeric suffix), and reads each lead time from the first cache that lists
 it, NOAA first; a run is complete when the two listings together name
-every lead time (`fetch.py::_run_is_complete`), and a lead time neither
+every lead time (`fetch/runs.py::_run_is_complete`), and a lead time neither
 names fails the fetch rather than leaving a gap. A file is NetCDF3
 classic, uncompressed: one Range read of 16 KB holds the header (about
 2 KB, parsed with `struct`; a longer one is read again at the length the
@@ -425,17 +427,29 @@ family (`CFS_PGB_IDS`) is a companion file on its own 1° grid (360 × 181).
 The shell's manifest ceiling on `forecastHours` is 8760 for this axis.
 `tests/test_cfs.py`.
 
-**iconeu.** DWD's ICON-EU, the European nest of ICON, on its regular 0.0625°
-grid (1377 × 657, centres 23.5°W to 62.5°E and 29.5°N to 70.5°N), so
-nothing is resampled and the power-of-two step passes the regional snap
-unchanged; the shell has a `region` for it and no `domain`. DWD's open data
-server (`XUE_DWD_BASE_URL`) writes one bzip2-compressed, CCSDS-packed GRIB2
-field per parameter and step under `icon-eu/grib/<HH>/<param>/`, with no
-index, and keeps only about a day of cycles. The fetch names each field by
-the registry's `dwd_param` (`VariableSpec.dwd_param`, the document's
-`dwdParam`), decompresses and joins a frame's fields in source order and
-repacks the frame to grid_simple with eccodes, as for the ECMWF open data;
-a run is complete when every input is there at both ends. The 00/06/12/18Z
+**iconeu.** DWD's ICON-EU, the European nest of ICON, on a regular 0.0625°
+grid (1377 × 657, centres 23.5°W to 62.5°E and 29.5°N to 70.5°N), so the
+encoders resample nothing and the power-of-two step passes the regional
+snap unchanged; the shell has a `region` for it and no `domain`. DWD's open
+data server (`XUE_DWD_BASE_URL`, `opendata.dwd.de/weather/nwp/v1/m`) writes
+one CCSDS-packed GRIB2 field per parameter and step under
+`icon-eu/p/<param>/r/<cycle ISO time>/s/PT<hhh>H00M.grib2`, with no index,
+and keeps only about a day of cycles. The fields are on ICON's native
+triangular grid (grid template 3.101, a grid number and UUID and no
+coordinates), which GDAL does not read; the cell centres are the cycle's
+`CLAT` and `CLON` fields at `PT000H00M`. The fetch (`xuebuild/fetch/icon.py`)
+decodes the fields through an eccodes repack to IEEE, maps each onto the
+regular grid by the nearest cell centre (the local equirectangular
+distance; an index built once per native grid UUID and kept in the run's
+raw directory as `.icon-nearest-<uuid>-1377x657.npy`), and writes a regular
+latitude/longitude message carrying the field's own identification and
+product sections, which the frame repack turns into grid_simple as for the
+ECMWF open data. A nearest cell keeps every value one the model wrote (a
+cloud cover within 0..100, the model's own terrain), and the regular grid is
+DWD's own regular grid for the nest. The fetch names each field by the
+registry's `dwd_param` (`VariableSpec.dwd_param`, the document's
+`dwdParam`) and joins a frame's fields in source order; a run is complete
+when the cell centres and every input at both ends are there. The 00/06/12/18Z
 cycles run to F120 and land about 3.5 h after the cycle (the 03/09/15/21Z
 ones stop at F30 and are not published). A basic set: `TOT_PREC` is the
 run total as the WMO 0/1/52 in kg/m² (AIFS's `tp` alternate), `VMAX_10M`
@@ -443,9 +457,8 @@ the maximum gust over the step on the 10 m surface (ECMWF's gust
 alternate; an empty interval at the analysis, so optional there) and
 `CLCT` the WMO 0/6/1 in percent on the ground surface (AIFS's `tcdc`
 alternate) and the terrain `HSURF` the geometric height 0/3/6 in metres
-(the `orog` alternate beside ECMWF's geopotential), one time-invariant
-object per cycle (`icon-eu_europe_regular-lat-lon_time-invariant_<run>_HSURF`)
-fetched at the analysis alone. `tests/test_iconeu.py`.
+(the `orog` alternate beside ECMWF's geopotential), written at each
+cycle's `PT000H00M` and fetched at the analysis alone. `tests/test_iconeu.py`.
 
 **arpege.** Météo-France's ARPEGE on its 0.25° GLOB025 grid, the GFS grid,
 from the data.gouv.fr dataset "Paquets Arpège - Résolution 0,25°"
@@ -485,8 +498,8 @@ five days and answers HEAD with the length. A cycle is two objects,
 `…_GSM_GPV_Rgl_Gll1p25deg_L-all_FD0000-0512_grib2.bin` (F0 to F132,
 six-hourly, about 140 MB, every cycle) and `…_FD0600-1100_grib2.bin`
 (F144 to F264, twelve-hourly, about 70 MB, the 00/12Z cycles alone), the
-`FDddhh` range in days and hours. Each object is **one GRIB2 message of
-thousands of fields** (sections 4 to 7 repeated, 2322 fields in the
+`FDddhh` range in days and hours. Each object is one GRIB2 message of
+thousands of fields (sections 4 to 7 repeated, 2322 fields in the
 first), which `index_messages` and `message_spans` would read as one
 record, so after the ARPEGE-style download into `packages/` the fetch
 rewrites each object one message per field (`grib2.split_fields`: the
@@ -530,7 +543,7 @@ Administration's global ensemble (30 perturbed members and the control), as
 WMO WIS2 exchanges it (`urn:wmo:md:cn-cma:data.core.weather.prediction.forecast.medium-range.probabilistic.global`,
 `core` data). CMA exchanges no members: one GRIB2 file per lead time,
 `Z_NAFP_C_BABJ_<YYYYMMDDHH>0000_P_CMA-WIPPSGEPS-GLB-<HHH>.grib2`, about
-80 MB of JPEG2000-packed **ensemble products**, three-hourly to +78 h and
+80 MB of JPEG2000-packed ensemble products, three-hourly to +78 h and
 six-hourly to +360 h; only the six-hourly files are read (61 frames). A
 file's 87 messages are the mean and spread (template 4.2,
 `derivedForecast` 0 and 4) of the 500 hPa height and the sea-level
@@ -594,7 +607,7 @@ archive. The fetch stage is om2nc (`xuebuild/om2nccli.py`, `XUE_OM2NC`): it
 reads the `.om` files under `SourceSpec.open_meteo`'s directory
 (`ecmwf_ifs`) by byte range and resamples the reduced Gaussian O1280 grid
 onto the regular 0.1° grid (3600 × 1801, nearest neighbour), one NetCDF per
-variable. **om2nc is GPL-2.0-only**: it stays a subprocess on the PATH, and
+variable. om2nc is GPL-2.0-only: it stays a subprocess on the PATH, and
 no om dependency may reach `pyproject.toml`, `Cargo.toml` or `web/`. On the
 series-file path as a forecast, the run time is the epoch in the `time`
 unit and an `optional_at_analysis` variable may lack lead 0.
@@ -651,7 +664,7 @@ observed meteorology that the forecasts start from (`EFAS-v5-WB` /
 `water_balance`). Both are on the EFAS grid, 4530 × 2970 cells of 1/60°
 from 25.25°W to 50.25°E and 22.75°N to 72.25°N (cell centres half a step
 in). The Early Warning Data Store releases them thirty days after the
-cycle, so there is **no live feed**: as for `woof`, `latest_filename` is
+cycle, so there is no live feed: as for `woof`, `latest_filename` is
 None, nothing fetches them, `require_complete` refuses them, and a run is
 requested by hand (`ewds.climate.copernicus.eu`, one queued request per
 dataset) and reached only through a showcase case naming the `dataset`
@@ -672,14 +685,14 @@ the message's `missingValue`, 9999, which a large river's discharge
 reaches, so the reader sets `missingValue` to the series fill −9999
 (`EFAS_SERIES_FILL`) first. Beside the discharge it derives two
 fields, stamped `producer_id = xue`, `producer_version = 1`
-(`PRODUCER_VERSION`): the **return-period class** `disrp` of each frame
+(`PRODUCER_VERSION`): the return-period class `disrp` of each frame
 against EFAS v5.1's flood thresholds
 (`flood_threshold_efas_v5.1_rl_{1.5,2.0,5.0,20.0}.nc` from the CEMS
 auxiliary data page, `--thresholds` is their directory) — 1 below the
 1.5-year level, then 2, 3, 4, 5 at or above the 1.5-, 2-, 5- and 20-year
 levels — evaluated, as EFAS evaluates it, only where the upstream area
 exceeds 50 km² and the 1.5-year level 1 m³/s, the fill elsewhere; and the
-**upstream area** `upstream` from the v5 static map (`ec_upArea`, m² with
+upstream area `upstream` from the v5 static map (`ec_upArea`, m² with
 no unit attribute, written in km²), the same plane on every frame so a
 viewer reads it at any frame and the delta codec makes the repeats nearly
 free. It writes `<model>.<run>.<variable>.nc`, one CF series per variable
@@ -713,7 +726,7 @@ Service (`ERA5` / `reanalysis-single-levels`): what the weather was, hourly
 on the 0.25° regular grid, for a case that should show the observed
 situation rather than one forecast run. A reanalysis has no cycle and the
 Climate Data Store releases a day about five days late (ERA5T, replaced by
-the final ERA5 two to three months later), so there is **no live feed**:
+the final ERA5 two to three months later), so there is no live feed:
 as for `efaswb`, a window is named by its first hour (`--start`, any hour,
 `cycle_hours` 1), and the axis is hourly from F0, every hour an analysis,
 to at most 1,440 hours (sixty days), so one case can hold a whole
@@ -753,7 +766,7 @@ and no reanalysis reaches the present (EAC4 trails by a year or more), so
 the tool asks for every 00Z and 12Z cycle at +0, +3, +6 and +9 h: the
 frames run back to back every three hours, each the newest word the
 system had at its valid time, and where two cycles reach the same hour the
-shorter lead is kept. **No live feed**, as for `era5`: a window is named by
+shorter lead is kept. No live feed, as for `era5`: a window is named by
 its first hour (`--start`, any 3 h mark, `cycle_hours` 3) and runs to at
 most 1,440 hours. `xue cams-series` (`xuebuild/cams/`, the `era5`
 dependency group; the same account key as the CDS, but the ADS's own terms
@@ -772,7 +785,7 @@ and the dataset's DOI as `cite-as`. `tests/test_cams.py`.
 
 ## Observations
 
-**mrms.** Frames listed off the bucket (`fetch.py::mrms_window_frames`: a
+**mrms.** Frames listed off the bucket (`fetch/mrms.py::mrms_window_frames`: a
 slot is kept only when every product has it) and re-keyed onto the window's
 axis (`discover.py::snap_observation_frames`,
 mirrored in `convert.rs`). Records match under `cref` / `prate` through
@@ -794,7 +807,7 @@ own on the bucket and an id of its own (`refl<metres>`), published as one
 manifest order; no poster). The levels are scanned every two
 minutes and published every ten: `SourceSpec.object_cadence_seconds` (120)
 is the bucket's interval, `cadence_seconds` (600) the axis's, and
-`fetch.py::mrms_object_slot` snaps an object down to the former and keeps it
+`fetch/mrms.py::mrms_object_slot` snaps an object down to the former and keeps it
 only on a multiple of the latter. A frame is therefore the scan stamped in
 `[mark, mark + 120 s)`, every level from that one scan, and a mark any level
 lacks is a gap; the window listing, the live slot and the completeness check
@@ -816,7 +829,7 @@ gigabytes on a real frame), which is why its workflow pins native.
 or `XUE_JMA_RADAR`), which reads `targetTimes_N1.json` (the last three hours
 of five-minute analyses), decodes the palette tiles and writes one series
 per window at 0.005°, the finest grid the zoom-8 tiles support (constants
-beside `fetch.py::_fetch_jma_run`).
+beside `fetch/jma.py::fetch_jma_run`).
 The agency publishes intensity classes, not dBZ, so the source ships `prate`
 alone at each class's representative rate (all nine distinct codes).
 
@@ -852,7 +865,7 @@ anything, and only the run the newest issue falls under can be fetched.
 **cma.** The CMA level-3 composite reflectivity mosaic over China, read out
 of an archive rather than decoded live. A private sync job keeps the
 six-minute mosaics as one Zarr v3 store per UTC day (240-slot `time` axis
-plus `slot_status`). **Never name that job's repository or bucket** in this
+plus `slot_status`). Never name that job's repository or bucket in this
 repo, its docs or published metadata; the archive is named only by
 `XUE_CMA_ARCHIVE` (no default; an `s3://` prefix read with the `R2_*`
 credentials, or a local directory; it must be the prefix above the product
@@ -916,7 +929,7 @@ registry, readers, projector, frame cache, producers, the Dust RGB and the
 dust confidence are specified in [../satellite.md](../satellite.md). What
 the rest of the repo must keep in mind:
 
-- The source id is the **role** (orbital slot); the spacecraft is the
+- The source id is the role (orbital slot); the spacecraft is the
   `band` block on each variable (`SourceSpec.bands` from `Platform.bands`).
 - The reference pipeline and every satellite workflow need a system GDAL
   with `gdalwarp` whichever encoder converts: the wheel's GDAL has no
@@ -963,7 +976,7 @@ the rest of the repo must keep in mind:
   (`make stage-ancillary` then `make push-r2-ancillary`; `stage-ancillary.yml`
   on the 25th and the 1st, the `staging` group, Earthdata credentials in
   `~/.netrc`, no GDAL). Its region table (one row, `global`: the whole
-  granule) decides where the confidence is defined over land, which is every
+  granule) determines where the confidence is defined over land, which is every
   disk's land; a bad subset is fixed by restaging, which overwrites.
 - `dustcf` (DEBRA) and `zhouye` (ZHOUYE, shachen ≥ 0.4.0) are two bundles
   from one producer: `Producer.bundle_ids` lists both, `PRODUCERS` keys both
@@ -980,53 +993,11 @@ the rest of the repo must keep in mind:
 
 ## Adding a source
 
-Most recent additions to copy from: `aurora` (an observation) and `cfs` (a
-forecast).
-
-1. **Registry.** A `SourceSpec` in `xuebuild/sources.py` (axis or window,
-   cadence, inputs, published and core bundles, grid, tile, ladder,
-   fetch concurrency). New variables in `xuebuild/variables.py` — the
-   identity plus, where the defaults do not fit, the `conversion`,
-   `gdal_rules`, `predictor`, `decimation` and `companions` fields — and
-   their codebooks in `xuebuild/quantize.py` for every profile; a new
-   bundle that is not a plain scalar in `xuebuild/bundles.py`. Regenerate
-   `rust/xue/registry.json`, and a new family's fixture under
-   `tests/fixtures/`.
-2. **Fetch.** The source's `feed` (and `packing="ccsds"` if its records
-   arrive CCSDS packed; see "Feeds" and "Packing" above). On a known
-   service, name its family. A new service is a fetcher in
-   `xuebuild/feeds.py` registered in `FEEDS` — frame URLs or the fetch
-   tool, the completeness check, and for an observation the latest-slot
-   resolver — over functions in `xuebuild/fetch.py`. An external tool
-   stays a subprocess (`*cli.py`) and an optional dependency goes in its
-   own `pyproject.toml` group. Add the model to the CLI help in
-   `xuebuild/cli.py`.
-3. **Native encoder.** It has no table of its own: it reads the
-   regenerated `rust/xue/registry.json`. Rust changes only for a rule the
-   closed sets lack (`units.rs`, `inspect.rs`, `convert.rs`,
-   `observation.rs`), plus a line in `docs/registry.md` and
-   `docs/encoder.md`; see the `add-source` skill.
-4. **Tests.** A small crop fixture (`tests/fixtures/<id>.*`, described in
-   `tests/fixtures/README.md`) and `tests/test_<id>.py` running it through
-   both encoders.
-5. **STAC.** Licence and provider prose in the `sources` entry of
-   `xuebuild/stac_prose.json` (`tests/test_stac.py` holds it to the registry).
-6. **Shell.** A row in `FORECAST_MODELS` (and the `ForecastModelId` union) in
-   `web/src/data/manifest.ts`, with `domain` / `region` for a regional grid; any
-   new quantity in `web/src/data/variables.ts`, `identity.ts`, `palettes.ts`;
-   copy in all eleven locales (`en.ts` first); the static metadata in
-   `web/index.html`; `tests/web/manifest.test.ts`. Widen any manifest limit
-   the source exceeds (as `forecastHours` was for CFS) in all three
-   validators and `docs/bundle.md`.
-7. **Workflow.** `publish-<id>.yml`: a forecast calls `publish.yml` and is
-   added to its model allow-list; an observation copies the nearest
-   rounds workflow (`publish-jma.yml` shape) with `FRAME_CACHE` set if it
-   caches frames and its `Resolve the encoder` step on
-   `native.knows_source`. `publish.yml` pins the native encoder, so a new
-   forecast source publishes on schedule only once the wheel carries it.
-8. **Discovery and docs.** `web/public/llms.txt`, the README sources table
-   (with its run badge), and this page.
-9. **Deploy order.** Deploy the Pages shell before publishing any data:
-   an older `FORECAST_MODELS` does not know the model id. Then release the
-   `xuepy` wheel carrying the source so the native path (and the pinned
-   forecast workflows) can take it.
+The checklist is the
+[`add-source` skill](../../.agents/skills/add-source/SKILL.md), written for
+people and agents alike: registry entry, fetch, tests, STAC prose, shell,
+workflow, discovery and notices, and the order to ship them in. A source
+built from the existing rules is a commit to `main` with the regenerated
+registry snapshots and needs no wheel release
+([`releasing.md`](releasing.md)). The skill names an existing source of
+each kind to start from; the sections above describe it.

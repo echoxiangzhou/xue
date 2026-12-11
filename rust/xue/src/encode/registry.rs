@@ -31,8 +31,8 @@ use crate::encode::variables::{
 /// The document schema this reader implements.
 pub const REGISTRY_SCHEMA: u64 = 1;
 
-/// The snapshot committed beside the crate: what `xue-encode` reads when no
-/// `--registry` is given.
+/// The snapshot committed beside the crate (`rust/xue/registry.json`), which
+/// the crate's own tests build from.
 pub const EMBEDDED_DOCUMENT: &str = include_str!("../../registry.json");
 
 // -- the closed sets ----------------------------------------------------------
@@ -1267,7 +1267,7 @@ mod tests {
                 .map(|companion| companion.id.as_str()),
             Some("wave")
         );
-        assert_eq!(gfs.steps, [(120, 1), (240, 3)]);
+        assert_eq!(gfs.steps, [(120, 1), (384, 3)]);
         assert_eq!(gfs.production_grid, (1440, 721));
         assert_eq!(gfs.cat_calibration[0].0, 300);
         assert_eq!(registry.bundle_input_ids(gfs, "prate"), ["prate"]);
@@ -1331,8 +1331,12 @@ mod tests {
             "hrrr"
         );
         assert!(registry.source("nothing").is_err());
-        assert_eq!(registry.sources().count(), 34);
-        assert_eq!(registry.variables().count(), 416);
+        // Every entry of the document parses: counted from the document
+        // itself, so registering a source or a variable needs no edit here.
+        let document: Value = serde_json::from_str(super::EMBEDDED_DOCUMENT).unwrap();
+        let entries = |key: &str| document[key].as_object().unwrap().len();
+        assert_eq!(registry.sources().count(), entries("sources"));
+        assert_eq!(registry.variables().count(), entries("variables"));
     }
 
     /// The ensemble keys of the document: a variable's own block, a

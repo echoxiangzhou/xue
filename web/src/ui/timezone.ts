@@ -31,7 +31,7 @@
  * use, never capture it, and repaint from `onDisplayZoneChange`.
  */
 
-import { normalizeLongitude } from "../features/probe/probe";
+import { normalizeLongitude } from "./format";
 
 /** The IANA zone the browser's own clock keeps, `UTC` when that cannot be
  * read (very old engines resolve to `undefined`). */
@@ -310,7 +310,7 @@ export function formatClockStamp(value: number, zone: string): string {
 /** Short weekday in `lang` and the day of month, both read in `zone`: the
  * track's day marks. */
 export function formatDayMark(value: number, zone: string, lang: string): string {
-  const key = `${lang} ${zone}`;
+  const key = `${lang}\0${zone}`;
   let format = weekdayFormats.get(key);
   if (!format) {
     format = new Intl.DateTimeFormat(lang, { weekday: "short", timeZone: zone });

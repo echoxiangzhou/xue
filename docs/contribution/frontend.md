@@ -1,28 +1,34 @@
 # Frontend
 
 The shell is a static Vite build of `web/` (`index.html`, `showcase.html`,
-`compare.html`, `typhoon.html`, `metrics.html`, `api.html`) over MapLibre
-and WebGL2. Data layout:
+`compare.html`, `typhoon.html`, `metrics.html`, `workbench.html`,
+`api.html`, and the airport pages' script entry) over MapLibre and WebGL2. Data layout:
 [delivery.md](delivery.md), [../zarr-profile.md](../zarr-profile.md).
 Storms, soundings and airports: [point-products.md](point-products.md).
 `web/src/wasm/` comes from `make wasm`; nothing typechecks without it.
 
 ## Module map (`web/src/`)
 
-Nothing but `style.css` sits at the top of `web/src/`; every module is in a
+Nothing sits at the top of `web/src/`; every module is in a
 directory, and a new one goes into the directory of the layer or feature it
-belongs to.
+belongs to. A module imports from its own layer or a lower one: `schema/`;
+`site/` and `ui/`; `data/`; `decode/` and `render/`; `derive/` and `map/`;
+`features/` and `products/`; `app/` and `pages/`. A worker loads nothing from
+`ui/` or `app/`, and the other pages nothing of the viewer's `app/` but the
+settings sheet, `urlstate.ts` and `errortext.ts`. `data/` builds no copy but the labels of
+fields, levels and statistics. `tests/web/importgraph.test.ts` holds these
+rules and the imports that still break them.
 
 | Directory | What goes there |
 | --- | --- |
 | `app/` | The live viewer (`index.html`): the composition root `main.ts`, the page's state, sessions, caches and polls, and the controllers of its own chrome (rail, legend, level row, field sheet, track, transport, data card). |
-| `data/` | What the published data means, shared by every page: the manifest and pointer, the registry copy, identities and keys, the variable, level and chart tables, grids and domains, fetch helpers. |
+| `data/` | What the published data means, shared by every page: the manifest and pointer, the STAC Items that stand for them, the registry copy, identities and keys, the variable, level and chart tables, grids and domains, fetch helpers. |
 | `decode/` | The decode channels: the `.xue` worker, the Zarr store reader (`decode/zarr/`), the column source, the first-frame poster. |
 | `render/` | WebGL layers and what they draw with: the raster layer, contours and their labels, palettes, projection, tiles. |
 | `derive/` | Fields computed in the shell from published planes (the setup, fire fields, lapse, thickness) and the controller that draws them. |
-| `map/` | The basemap and the tools on it: ground and ink, relief, peaks, the view tile, the ruler; `map/terrain/`, `map/shadow/`, `map/grid/` (coordinate grids). |
+| `map/` | The basemap and the tools on it: ground and ink, relief, peaks, the view tile, the ruler, the place search (`placesearch.ts`, the map's control, over `placefield.ts`, the field and its suggestions, which the compare page uses without a map: xiangshan's place search module, imported at run time from its release directory with its types in `vendor/xiangshan-search/`, over xiangshan's `divisions.xs-search-lite`; both on the bucket beside xue's data root and not under it (`VITE_PLACE_SEARCH_URL`, `VITE_PLACES_URL`), framing a country and flying to anything smaller's center, then pinning that point's probe as a click does; the data API's `/v1/places/search` adds the places the file leaves out, leading when it answers, with the module's hits it left out after them, `VITE_PLACE_SEARCH_API`); `map/terrain/`, `map/shadow/`, `map/grid/` (coordinate grids). |
 | `ui/` | Interface parts every page shares: sheets, cards, Escape, DOM helpers, formats and units, theme, time zone, the timeline and playback arithmetic; `ui/i18n/` with its locales. |
-| `features/` | The viewer's features, one directory each, its arithmetic beside its controller (`*view.ts`): `particles/`, `volume/`, `mosaic/`, `precipphase/`, `totals/`, `case/`, `probe/`, `export/`, `crosssection/` (the vertical section along a line, which the workbench borrows). |
+| `features/` | The viewer's features, one directory each, its arithmetic beside its controller (`*view.ts`): `particles/`, `volume/`, `mosaic/`, `precipphase/`, `totals/`, `case/`, `probe/`, `export/`, `swipe/`, `crosssection/` (the vertical section along a line, which the workbench borrows). |
 | `products/` | The data the viewer reads beside the model runs, one directory each (index, marks or layer, cards, panels, schemas): `radar/`, `river/`, `fire/`, `stations/`, `aq/`, `alerts/`, `tc/` (with the typhoon page, `tc/typhoon.ts`), `sounding/`, `airports/`, `gibs/`. |
 | `pages/` | The other pages, each entry beside its parts: `compare/`, `showcase/`, `metrics/`, `apiconsole/`, `workbench/` (the typhoon page is `products/tc/typhoon.ts`). |
 | `site/` | Hostnames, site paths, page and dataset metadata. |
@@ -30,7 +36,7 @@ belongs to.
 
 | Module | Role |
 | --- | --- |
-| `app/main.ts` | Composition root: sessions, slots, playback, rail, polling. Feature controllers are factories it wires up with their state as explicit `Deps`. What an open resets (`teardown`), how a run is found (`openRun`: a case, a mosaic or the live pointer, then the composition and the rail) and what committing a primary means (`applyVariable`) stay here; when they happen is `primaryswitch.ts`'s. |
+| `app/main.ts` | Composition root: sessions, slots, playback, rail, polling. Feature controllers are factories it wires up with their state as explicit `Deps`. What a run leaves behind (its cleanup on the run lifetime, `runs.onEachEnd`, which ends each run as the next opens) and what committing a primary means (`applyVariable`) stay here; how a run is found is `runopen.ts`'s, and when they happen is `primaryswitch.ts`'s. |
 | `app/pagestate.ts` | `PageState`, what the page has loaded and is showing (the run, the primary session, the playhead, the case, the lifecycle counters and flags, among them `switching` while the primary swaps and `resume`, where the next open puts the playhead), as the one object `main.ts` owns and writes; the run poll writes `resume` too. A controller's `Deps.page` is a `Pick` of the fields it reads, read at the point of use; `ViewState` stays what the visitor chose. |
 | `app/loadstatus.ts` | The page's loading and error state (`createLoadStatus`): the status line, the body's loading class and the data card's busy flag, the error card, the transport, and the lock on the layer switches (rail, level row, field sheet, model rows) with its flag read by whatever builds a switch while a run opens. `markLoading` / `markReady` are what an open and a field switch share; the transport is enabled before playback starts, because the loop does not run on a disabled slider. |
 | `app/rasterslot.ts` | `RasterSlot` (a raster layer and the session, grid and planes it shows) and `MosaicMember`; `makeSlot` builds an empty one. |
@@ -39,30 +45,39 @@ belongs to.
 | `app/railview.ts` | The variable rail (`createRail`): the field tiles the run ships and the one on screen, a generic tile for a field the shell has none for, the overlay and mark tiles' pressed states, the density the tiles take to fit and the fade at a clipped end. |
 | `app/legendview.ts` | The headline and legend (`createLegendView`): the code, title and buffer title, the unit, ticks and bar or swatch key (a total's, the setup's, a fire field's, a radar's), the page meta, the dataset's eyebrow and credits. `variableUi` and `legendGradientFor` read one session alone. |
 | `app/session.ts` | The `VariableSession` and `DecodedFrame` types the controllers share. |
-| `app/sessions.ts` | The session registry (`createSessionRegistry`): the run's sessions by bundle id and the mosaic members' by member and bundle, opening one (tier pick through the page's policy, channel choice, whole-bundle download, identity) with concurrent opens of a bundle folded into one, stream progress routed by `streamKey` (kept when it beats registration), and ending sessions. Readers reach a session through `drawable` (never a pin's series store session, which holds no frames) or `resident` (any session, for a point read or an identity check); the map itself is not exported. The channel handshake (`channelHandshake`) settles on `ready` and rejects on every other way a channel can end first (an error reply, the channel's `onerror`, a minute without any message (`HANDSHAKE_SILENCE_MS`, restarted by each one), a page that moved on, or `endRun`, which aborts every handshake still pending), so `load` always ends a channel that never opened. Also the helpers that read one session alone (`sessionOffsetForLead`, `sessionCoverage`, the vector and composite fields). The channel binding stays in `main.ts`. |
+| `app/sessions.ts` | The session registry (`createSessionRegistry`): the run's sessions by bundle id and the mosaic members' by member and bundle, opening one (tier pick through the page's policy, channel choice, whole-bundle download, identity) with concurrent opens of a bundle folded into one, stream progress routed by `streamKey` (kept when it beats registration), and ending sessions. Readers reach a session through `drawable` (never a pin's series store session, which holds no frames) or `resident` (any session, for a point read or an identity check); the map itself is not exported. The channel handshake (`channelHandshake`) settles on `ready` and rejects on every other way a channel can end first (an error reply, the channel's `onerror`, a minute without any message (`HANDSHAKE_SILENCE_MS`, restarted by each one), a page that moved on, or `endRun`, which aborts every handshake still pending), so `load` always ends a channel that never opened. An open is handed the scope of the run it is for (`scope.ts`) and passes it on to the handshake and the channel's binding: past each await it goes no further once that run has ended, rejecting with `Superseded`, which callers let pass as they let an abort. Also the helpers that read one session alone (`sessionOffsetForLead`, `sessionCoverage`, the vector and composite fields). The channel binding stays in `main.ts`. |
 | `app/planecache.ts` | The decoded-plane (frame) cache (`createPlaneCache`): planes by `cacheKey` in LRU order under a byte budget sized to the primary's frame, eviction that spares what the frame selection reports on screen (`displayedKeys`) and recycles a container's buffers into its worker, and the windowed prefetch (`sendPrefetchWindow`) with its per-session memo. |
 | `app/decodequeue.ts` | The decode request queue (`createDecodeQueue`): requests in flight by id (one per key), the newest request held back at the inflight cap (twice the planes a frame of the view needs) with its tiles and sent when a slot frees (a plane lands, a request fails, a session is dropped), the key the primary frame waits on, landed planes filed into the plane cache, and the decode timings the stats graph reads. What a landed plane changes on screen, and which planes to ask for, are the frame selection's (`frameselection.ts`). |
 | `app/frameselection.ts` | The frame selection (`createFrameSelection`): a primary frame goes on screen only once every plane it needs (the u/v pair, a composite's guns) is decoded and covers the view (`cachedFrame`), otherwise the picture stays and the missing planes are asked for with the first as the queue's `desiredKey`; a landing (`frameLanded`) shows only the frame asked for and restarts playback's cadence in the same task; the overlays follow the frame on screen by lead time, hidden where their axis has no frame and kept while theirs decodes; the derived layers and the frames ahead of a playing playhead follow; `displayedKeys` for eviction; the blend between two frames and the packed wind planes it reuses (four held). `main.ts` keeps the readout, the marks and the sweep of the reaches and fires, and hoisted forwarders of the entry points for the controllers built before it. |
-| `app/primaryswitch.ts` | The primary session's lifecycle (`createPrimarySwitch`): opening a run (`initialize`), switching the field (`activateVariable`) and the retier (`scheduleRetier`, `retierPrimary`). Each takes `initializeSequence` before its first await and drops its result once a newer open has bumped it, so an overtaken open neither commits, shows an error nor unlocks the switches; an open takes `resume` before that await too, so a resume goes to one open alone. The page is marked ready before the commit, the generation moves before the linked time or the resume places the playhead, and the transport is enabled before playback starts. A field switch clears `switching` in its `finally` and unlocks the switches only while it is current and the page ready. A retier is skipped while a field switches, coalesces requests made while it runs into one re-run, disposes the old session only once the registry holds the replacement under the id, and commits only while the primary is still the one it weighed. A refused live manifest or store reloads the tab once per manifest crc (`reloadForNewerShell`). `main.ts` passes in the teardown, `openRun`, the commit, the tier arithmetic (`wantedTier`) and what follows an open, and keeps hoisted forwarders of the entry points for the controllers and listeners built before it. |
+| `app/primaryswitch.ts` | The primary session's lifecycle (`createPrimarySwitch`): opening a run (`initialize`), switching the field (`activateVariable`) and the retier (`scheduleRetier`, `retierPrimary`). Each takes its run's scope (`scope.ts`) before its first await and guards every await with it, so an overtaken open neither commits, shows an error nor unlocks the switches; an open begins its run, and takes `resume`, before that await, so a resume goes to one open alone, and it ends the run before it (what that run leaves behind) once playback is stopped and the page is no longer ready. The page is marked ready before the commit, the generation moves before the linked time or the resume places the playhead, and the transport is enabled before playback starts. A field switch has a scope of its own inside its run's: its `finally` clears `switching`, and unlocks the switches while the page is ready, only while that scope is live, so a switch a newer open overtook never releases the lock of a switch begun after that open. A retier is skipped while a field switches, coalesces requests made while it runs into one re-run, disposes the old session only once the registry holds the replacement under the id, and commits only while the primary is still the one it weighed. A refused live manifest or store reloads the tab once per manifest crc (`reloadForNewerShell`). `main.ts` passes in the run lifetime, `openRun` (`runopen.ts`), the commit, the tier arithmetic (`wantedTier`) and what follows an open, and keeps hoisted forwarders of the entry points for the controllers and listeners built before it. |
+| `ui/scope.ts` | Lifetimes as scopes (imports nothing, so every layer may hold one) (`Scope`, `Superseded`): `guard` resolves a promise's value while the scope is live and rejects with `Superseded` (an `AbortError`, so a caller that lets an abort pass lets it pass) once it is not. The run lifetime (`createRunLifetime`) keeps its own count: a run's scope is live until the next `begin`, and nothing outside it reads the count; `onEachEnd` registers what every run leaves behind, and whoever begins a run ends the one before it at the point its order requires. An inner lifetime (`createInnerLifetime`, the field switch's) is live while its scope is the newest and the outer one it began in is live. Work begun beside the primary (the case's fire wind, the derived layers' inputs, the mosaic members, the precipitation phase, a pin's opens, the volume, the relief, the lines overlay) takes `runs.current()` when it asks, hands that scope to `sessions.ts::load`, and drops the answer once the scope is no longer live. What every run leaves behind is one `onEachEnd` registration in `main.ts`, in the order it lists: the controllers are built in another order than their state is cleared in (the plane cache before the decode queue, the precipitation phase before the session registry), so a registration of each controller's own at its construction would reorder the steps. |
+| `app/runopen.ts` | How a run is found (`createRunOpener`, `openRun`): a showcase case from the catalog (its zone, camera, default layer, volume and imagery on the first entry alone, its radar, fire, river and context layers), a mosaic's members with the primary `mosaicPrimaryId` names, or the live run (`data/stacfetch.ts`: its Item, else its pointer and manifest) with the bundles it borrows; then the dataset's wording, the run stamp, the composition resolved against what the run ships (`resolveComposition`), `page.selectedVariableId`, and the rail. Each await is guarded by the open's run scope, and an overtaken open rejects with `Superseded` without writing the page further. The fetchers and the page actions are `Deps` from `main.ts`. |
 | `app/stats.ts` | The data card's "stats for nerds" rows and decode graph, the debug copy and the map's context menu (`createStats`). |
 | `app/budget.ts` | What a view may spend: the connection and device probes, the grid width a zoom can show, the cell budgets `pickBundleVariant` weighs a bundle's, a volume's and a mosaic's tiers against, and the Zarr worker's chunk budget. Pure apart from `navigator`; `main.ts` passes the view bounds. |
-| `data/manifest.ts` | Pointer/manifest validation, `FORECAST_MODELS`, bundle metadata, tier picks. |
+| `data/manifest.ts`, `data/timeaxis.ts` | Fetching the pointer, the manifest it names and a cycle's manifest by its run; it re-exports the modules split from it, so an importer may name it for any of them. A request of the data root answered outside 2xx throws a `FetchError` (`data/fetcherror.ts`: what was asked, its URL and status, an English message); `app/errortext.ts` words it for the page (the pointer's and the manifest's have copy of their own), so `data/` builds no copy for a failure. The bundle time axis (`frameOffsets`, `axisUnitSeconds`) is in `timeaxis.ts`, which imports nothing, so the decode worker reads it without the manifest module and i18n. |
+| `data/runmanifest.ts` | The run manifest and the live pointer: their types (`ForecastManifest`, the bundle, tier, poster and store descriptors, `LatestPointer`) and validators (`validateManifest`, `validateLatestPointer`) after the generated schema check. |
+| `data/borrow.ts` | Manifests combined in memory: the bundles a run borrows from another's (`borrowBundles`), and a newer manifest's column store adopted where that is all it changes (`adoptColumns`, `sameColumns`). |
+| `data/tiers.ts` | Tier selection: `pickBundleVariant` and `settleBundleVariant` (the rung from view, connection and cell budget, with a dead band), `visibleGridShare`, the overlay's preference on a coarse grid. Pure. |
+| `data/models.ts` | `FORECAST_MODELS`: each registry source's identity under the shell's chart knowledge (`MODEL_CHARTS`: rail core, default layer, region, a mosaic's members) and the two views the shell composes; the case-only datasets a showcase admits (`registerCaseDataset`); the datasets the build serves (`VITE_SOURCES`). |
+| `data/bundleids.ts` | The bundle and variable id types (`ForecastBundleId`, `KnownBundleId`), the isobaric levels and `registeredLevels`, the families with chart knowledge (`KNOWN_BUNDLE_IDS`), and the vector, composite and volume bundles, all read off the registry. |
+| `data/bundlemetadata.ts` | Bundle metadata: its types (`BundleMetadata`, `BundleVariable`, the `parameter`, `band`, `producer`, `aerosol` and `ensemble` blocks, the codebooks) and its one parser, `parseBundleMetadata`. Imports no i18n, so the Zarr workers reach neither `ui/` nor the manifest module. |
 | `data/identity.ts`, `data/sessionkeys.ts` | Variable identity from the GRIB2 `parameter` block (and the `band`, `aerosol`, `producer` and `ensemble` blocks beside it); session-scoped keys. |
 | `data/statistics.ts` | An `ensemble` block folded into one statistic key (`q75`, `mean`, `spread`, `p3:10:`), which statistics chart as their quantity, the spread families, and the probe's note. |
-| `data/variables.ts`, `data/levels.ts`, `data/pressure.ts` | Variable table; family registry; contour intervals. |
-| `app/viewstate.ts`, `app/urlstate.ts`, `data/modelpaths.ts` | `ViewState`; path, query and camera-hash parsing; the dataset ids, their spellings and the old-`?model=` mapping. |
+| `data/variables.ts`, `data/levels.ts`, `data/charts.ts`, `data/pressure.ts` | Variable table; family registry; chart knowledge per chart family (`CHARTS`: the ramp, legend span and ticks, vector ceiling, wave and soil kinds, one row per `ChartFamily`, which `palettes.ts` and the legend read); contour intervals. |
+| `app/viewstate.ts`, `app/urlstate.ts`, `data/modelpaths.ts` | `ViewState`; path, query and camera-hash parsing; the dataset ids, their spellings and their paths. |
 | `decode/worker.ts`, `decode/zarr/` | The two decode channels (`.xue`, store). |
 | `decode/columnsource.ts`, `decode/zarr/columns.ts` | The run's column store (`columns` in the manifest) as a pinned point reads it: `decode/zarr/columns.ts` reads the group once and a cell's index and chunk per array on a hub worker, `columnsource.ts` serves per-bundle series from it as point sessions. A manifest without `columns`, or a failed open or read, leaves the per-bundle path as it was. |
 | `data/gridmap.ts` | The one parser of a bundle's `grid` block and the one way between a point and a cell (`gridMapFor`, `GridMap`): regular, Gaussian and Lambert. See "Native grids" below. |
 | `render/tiles.ts` | Viewport to tile rectangles. |
 | `render/layer.ts`, `features/particles/particles.ts`, `render/isolines.ts` + `render/labels.worker.ts` | Raster layer, wind particles, contour labels. |
+| `render/glprogram.ts` | Compiling and linking a custom layer's program and reading its uniform locations (raster, particles, radar, river; the volume and shadow layers keep their own, which recover from a failed compile instead of throwing). |
 | `render/contourlabels.ts` | The contour labels' controller (`createContourLabels`): the labels worker, their two symbol layers, and when the lines on screen are traced again. |
-| `render/projection.ts`, `map/terrain/terrain.ts`, `map/terrain/terrainprotocol.ts` | Plane / globe projection and terrain draping for the custom layers; DEM readout; the `mapterhorn://` tile protocol that goes past z12 only inside Mapterhorn's regional archives (`terraincoverage.ts`, regenerated by `scripts/build_terrain_coverage.py`). |
-| `map/viewcontrol.ts` | The view tile under the zoom tile: globe and relief switches, reset north / tilt. |
+| `render/projection.ts`, `map/terrain/terrain.ts`, `map/terrain/terrainprotocol.ts` | Plane / globe projection and terrain draping for the custom layers; the basemap's first symbol layer, which marks, grids and labels go under (`firstSymbolLayerId`); DEM readout; the `mapterhorn://` tile protocol that goes past z12 only inside Mapterhorn's regional archives (`terraincoverage.ts`, regenerated by `scripts/build_terrain_coverage.py`). |
+| `map/viewcontrol.ts` | The view tile under the zoom tile: globe and relief switches, reset north / tilt. On a phone (under 720px) the globe stays in the column, and the north and tilt resets while they are offered; the switches and tools fold into a drawer the tile's last button opens to the left as a row, marked while something in it is on, so the column leaves the variable rail its room. |
 | `map/peaks.ts` | Named peaks over the 3D relief, from `public/peaks.json`. |
 | `map/relief.ts` | The altitude correction's controller (`createRelief`): opens the run's `orog` and the isobaric column for the view and hands the primary layer its `LapseCorrection`. |
 | `map/terrain/terraincontours.ts` | Elevation contour lines (`?contours=on`, the view tile's switch): maplibre-contour traces isolines from the Terrarium tiles in a worker and serves them as vector tiles; a line and a label layer kept directly under the forecast anchor, inked per ground. |
-| `map/grid/gridlayer.ts`, `map/grid/mgrs.ts`, `map/grid/gars.ts`, `map/grid/bng.ts`, `map/grid/coordinates.ts`, `map/mapprefs.ts` | The coordinate grids (`?grid=`): MGRS and UTM (UTM/UPS, zone exceptions, 100 km letters), GARS, the British National Grid (OSGB36 by Helmert, good to a few metres) and parallels and meridians, as GeoJSON recomputed per viewport on `moveend` from each zone's own projection and cut to its cell, finer levels skipped past a line budget; one source, three layers (`coordinate-grid-casing`, `-lines`, `-labels`) under the basemap's first symbol layer, inked per ground and per grid. `coordinates.ts::formatCoordinate` is the one reference formatter the pin and the storm cards use. |
+| `map/grid/gridlayer.ts`, `map/grid/gridstate.ts`, `map/grid/mgrs.ts`, `map/grid/gars.ts`, `map/grid/bng.ts`, `map/grid/coordinates.ts`, `map/mapprefs.ts` | The coordinate grids (`?grid=`, parsed and written by `gridstate.ts`): MGRS and UTM (UTM/UPS, zone exceptions, 100 km letters), GARS, the British National Grid (OSGB36 by Helmert, good to a few metres) and parallels and meridians, as GeoJSON recomputed per viewport on `moveend` from each zone's own projection and cut to its cell, finer levels skipped past a line budget; one source, three layers (`coordinate-grid-casing`, `-lines`, `-labels`) under the basemap's first symbol layer, inked per ground and per grid. `coordinates.ts::formatCoordinate` is the one reference formatter the pin and the storm cards use. |
 | `map/shadow/shadowlayer.ts` + `map/shadow/shadow.worker.ts`, `map/shadow/shadowgl.ts`, `map/shadow/shadow.ts`, `map/shadow/shadowtypes.ts` | Terrain cast shadows: the main-thread controller, the worker that ray-marches the DEM, its GPU marcher, its pure functions, the message contract. |
 | `features/export/gifexport.ts` + `features/export/gif.worker.ts` | The GIF export, and the capture loop both exports share (`prepareCapture`, `captureFrame`, `deliverFile`): up to 48 frames, each captured off the map canvas in its `render` event, caption and credits burnt in, one palette for the loop (`gifenc`, in a worker); a share sheet on touch screens, a download elsewhere. |
 | `features/export/mp4export.ts` | The MP4 export (1080P, 1440P or 4K as the canvas offers), offered only once `VideoEncoder.isConfigSupported` accepts an H.264 configuration (High, Main, then Constrained Baseline at level 4.0, hardware first). Same host and captions as the GIF, up to 240 data frames at the canvas size capped to 1920 wide (even sides), but sampled on a 30 fps clock: `mp4Schedule` gives each data frame the span `frameHoldMs` holds it for on screen, and every tick inside the span captures the shader blend swept that far toward the next frame (`GifHost.blend` → `main.ts::blendFrames`, the sweep playback itself runs), so the file keeps the rate chosen for it and the motion the viewer sees rather than a stepped loop. The bitrate is `mp4Bitrate` (9 Mbit/s at 1080p30, scaled by pixels^0.9 and fps^0.6, clamped to 1.5–45 Mbit/s); one key frame only, because a periodic I-frame re-seeds the particle trails and reads as a pulse; `mp4-muxer` writes a fast-start MP4 in memory, bundled as a chunk of its own loaded with the first cut, never from a CDN (the bucket's CORS is a whitelist). |
@@ -81,18 +96,20 @@ belongs to.
 | `features/precipphase/precipphase.ts` | The precipitation by phase: classes from `ptype`, `ptypeec` and `cpofp`, the freezing line from `fzlvl` and `orog`, the weights `ForecastLayer.setPhase` paints by, and where the chart writes its labels. Plain arithmetic on decoded planes. |
 | `features/precipphase/precipphaseview.ts` | The phase's controller (`createPrecipPhase`): its four overlay slots and the freezing line's layer, opening them after the primary, the rebuild once a frame's planes have landed, the labels (held to one move a second while playing) and the legend's key. |
 | `features/mosaic/mosaic.ts`, `derive/composite.ts` | Geostationary mosaic by longitude bands; the precipitation setup's derived fields and stepped keys. |
-| `features/mosaic/mosaicview.ts` | The mosaic's controller (`createMosaic`): reading the members' runs, the primary member, the bands, a slot per other member opened on the primary's rung for the primary's bundle, the member the pin reads, and the members' pointer poll. The mosaic on screen is `PageState.mosaic`. |
+| `features/mosaic/mosaicview.ts` | The mosaic's controller (`createMosaic`): reading the members' runs, the primary member, the bands, a slot per other member opened on the primary's rung for the primary's bundle, the member the pin reads, and the members' live poll (each through the route its run was read through). The mosaic on screen is `PageState.mosaic`. |
+| `features/swipe/swipe.ts`, `features/swipe/swipeview.ts` | The swipe comparison (see "Swipe comparison" below): the split's arithmetic, and its controller (`createSwipe`), which reads B's run, opens B's slot for the bundle A shows, clips both sides and draws the handle and the chip. |
 | `derive/derived.ts` | The derived-layer controller (`createDerived`): opens the input sessions of the precipitation setup and of the fire fields, waits for their planes, computes and draws each field on a layer of its own. |
 | `features/totals/accumulation.ts` | Precipitation totals (`?accum=`) over a window or a dragged range, from the published rate frames; see "Precipitation totals" below. |
 | `derive/hotspot.ts`, `derive/firewx.ts` | The fire fields (one at a time, drawn alone on an anchor input's session, never in the URL): the 3.9 µm contextual hotspot test on `ir039` + `ir104`, the Fosberg index and the dry-and-gusty alert from `tmp2m` / `dpt2m` / `wind10m` / `gust`. Plain arithmetic on decoded whole planes like `composite.ts`, run through the setup's derived-layer machinery in `derived.ts` (`fireDerived`). |
 | `products/gibs/gibs.ts` | NASA GIBS daily corrected reflectance, a dataset of its own (`/gibs?gibs=`): one raster source and layer, tiles straight from GIBS's WMTS. |
 | `products/gibs/gibsview.ts` | The imagery's controller (`createGibsView`): the colour tiles, the platform chips, the headline, a case's picture in place of its field, and the raster drawn under the field on the playhead's day. `main.ts::openImagery` opens the dataset. |
 | `ui/i18n/i18n.ts` + `ui/i18n/locales/`, `ui/theme.ts`, `ui/timezone.ts` | Locale, appearance, display zone. |
+| `ui/boot.ts` | `bootPage`, what every page entry does first: the static copy in the visitor's locale once its dictionary is in (not on the English-only API console), the theme, the print theme on the scrolling pages, the page's head when its path is fixed, and the header's theme toggle and language picker where the markup has them. The map pages mount their settings sheet themselves. |
 | `site/pagemeta.ts`, `site/site.ts`, `site/modelpage.ts` | Per-view metadata; the only place production hostnames appear; a dataset page's head (title, description, `Dataset`). |
 | `app/embed.ts` | The embed API, `window.xueViewer` (see "Embedding"). |
 | `pages/compare/compare.ts` + `pages/compare/`, `pages/showcase/showcase.ts` | Comparison page; case list page. |
 | `products/tc/`, `products/stations/`, `products/sounding/` | Point-product marks, cards, skew-T. |
-| `app/marks.ts` | The marks controller (`createMarks`): loads and polls the storm, station, fire, air-quality and warning indexes, draws their layers under the basemap labels (`firstSymbolLayerId`), follows the playhead, opens their cards, and the fire wind of a case. |
+| `app/marks.ts` | The marks controller (`createMarks`): loads and polls the storm, station, fire, air-quality and warning indexes, draws their layers under the basemap labels (`projection.ts::firstSymbolLayerId`), follows the playhead, opens their cards, and the fire wind of a case. |
 | `products/aq/`, `products/alerts/` | Air-quality station marks (on the station layers) and the warning areas, with their cards; `products/alerts/pmtiles.ts` is the `pmtiles://` protocol the boundary sets are read through (`point-products.md`, "In the shell"). |
 | `features/case/casemarkers.ts` | A case's markers (`showcase-catalog.ts` `ShowcaseMarker`, `showcase/README.md`): one GeoJSON symbol layer on top of the map, a canvas-drawn icon per kind (place, event) and a haloed label in the UI locale, inked from the ground like the basemap's labels. An event's `time` dims it until the playhead reaches it, as a paint expression. A click opens its card (note, time, `https` source links) in the station card's slot. The banner lists the same markers as buttons so the text is reachable without the map. A marker the shell cannot read is dropped on its own; the rest still draw. |
 | `features/case/casecaptions.ts` | A case's captions (`showcase-catalog.ts` `ShowcaseCaption`, `showcase/README.md`): the one whose valid-time span holds the playhead, found by binary search over spans the catalog keeps ordered and disjoint. `caseview.ts::syncCaseCaption` shows it in `#case-caption` over the capsule on every frame mark sync and on a locale change; `gifexport.ts` draws the same line over the stamp strip of each exported frame (`GifCaption.subtitle`). |
@@ -101,15 +118,17 @@ belongs to.
 | `features/particles/particlesview.ts` | The wind particles (`createParticles`): the layer made on first use and the grid it is configured for (`WindState`, shared with the frame selection), the ink over a field, a picture or the setup's flux, and the overlay's switch kept between visits. |
 | `render/contourstyle.ts` | `contourStyleFor`: the contour lines a pressure surface is charted with (interval, emphasis, named values, widths, ink, smoothing by the grid's step), as a chart of its own or over another field. |
 | `features/totals/totalsview.ts` | The precipitation total on screen (`createTotals`): the windows a rate offers within the plane cache, the frames a window or range sums, the running sums (`TotalsState`, shared with the frame selection), the palette swapped with its plane, selecting a total's or a range's frame, and RANGE's default span. |
-| `app/runpoll.ts` | The live pointer poll (`createRunPoll`): rescheduled on the dataset's cadence (two minutes for an observation window, five otherwise), re-opening onto a new manifest with the playhead kept by time where the axis allows, or adopting in place a republished manifest whose column store alone moved. |
+| `app/runpoll.ts` | The live poll (`createRunPoll`, through `stacfetch.ts::pollLiveRun`): rescheduled on the dataset's cadence (two minutes for an observation window, five otherwise), re-opening onto a new manifest with the playhead kept by time where the axis allows, or adopting in place a republished manifest whose column store alone moved, into the run it was read for alone (its run scope, `scope.ts`) and never while a field switches. |
 | `map/mapdecor.ts` | The basemap under the data (`createMapDecor`): the ground tones and the ink of its names, borders, coast and rivers for that ground, `syncBasemapStyle`'s property diff, and the relief's shadows, contours and the coordinate grids built once the style loads. What else takes the ground's ink is `main.ts::inkOverlays`. |
 | `app/livecopy.ts` | `say`, `sayText` and `resayAll`: long-lived status copy that keeps its message key, so a locale switch rewrites it in place. |
 | `app/preloadcard.ts` | The data card's download readout (`createPreloadCard`): the frame count, the bar of cells (at most 120, filled in proportion on a long axis), the bytes, the percentage and the state line. |
 | `features/case/casecontext.ts` | A case's context lines (`showcase-catalog.ts` `ShowcaseContext`): one GeoJSON file of borders, protected areas, watercourses, roads, tracks, the story's route, lines read off imagery and measured distances, read once per case at its `?v=`. One source, a layer per way of drawing (a reserve's tint, solid lines, dashed tracks, dotted traces, the dash-dot border, the dashed measures, the cased route, and the features' labels midway along them on top), styled by `kind` through expressions and inked from the ground; widths follow the zoom. The layers go right over the field's anchor and the basemap's lines, under the first label or app layer there (`contextBeforeLayer`), so fire, river and marker layers draw over them whichever comes first. A feature of an unknown kind or geometry is dropped on its own. Its credit stands on the credit line while the case is open; another case opened in place takes both off. |
 | `map/measure.ts` | The ruler and the area tool on the view tile: armed by a press, every map click is a vertex (the click handler hands it over before marks or the probe, and double-click zoom is off meanwhile), so the map still pans between vertices. A click back on the last vertex ends the shape (a double click does), on the first ends an area; Escape ends, a second Escape or press puts it away, Backspace takes a vertex back. Lengths are WGS84 ellipsoid geodesics (`geodesy.ts`, Vincenty; the horizontal sea-level distance), areas the line-integral form on the authalic sphere over the ring densified along great circles (≤ 50 km steps), and the edges are drawn along those same great circles with longitudes unwrapped across the antimeridian. A finished distance reads its ground off the Mapterhorn DEM (`terrain.ts::demElevationsAt`, one read per tile): one sample a DEM pixel at the finest zoom within 4,000 samples and about 24 tiles, a missing tile read as the sea surface, giving the length along the ground, the climb and the descent, and the Earth-centred straight line between the two ends at their heights; the label names the sample spacing because a surface length depends on it. One GeoJSON source on top of the map, inked like a case's measures. |
 | `features/crosssection/` | The vertical cross-section along a line of the map; see "Cross-section" below. |
-| `pages/workbench/`, `pages/workbench/workbench.ts` | The workbench, a page of its own (`/workbench`) that shares the section's and the sounding's parts and nothing of `main.ts`; see "Workbench" below. |
+| `pages/workbench/`, `pages/workbench/workbench.ts` | The workbench, a page of its own (`/workbench`) that shares the section's and the sounding's parts; of `app/` it reaches only `urlstate.ts` and `settingssheet.ts`, nothing of `main.ts`; see "Workbench" below. |
 | `data/rangeprobe.ts` | Whether an object's origin answers byte ranges, asked once per object. |
+| `data/stacitem.ts` | A run's or a case's manifest rebuilt from its STAC Item (`docs/stac.md`, "Rebuilding the manifest from the Item"): every href re-expressed relative to the Item's `manifest` asset, so the paths resolve against that URL to the objects a fetched manifest names, then held to `validateManifest`; a case's `showcase.json` row from its Item, and the rows of `showcase/items.json`. |
+| `data/stacfetch.ts` | How a live run is read: the source's Item (`<source>/item.json`), rebuilt by `stacitem.ts` into the manifest and a pointer it stands for, else the pointer and the manifest (`fetchLiveRun`); the poll through the route the run was read through (`pollLiveRun`); a lender's cycle from Items (`fetchRunFromItems`); `adoptColumnsAcross`, which compares the posters' metadata by value. |
 | `ui/escapestack.ts` | What an Escape closes: the surface opened last, one a press. Sheets, cards (`cardpopup.ts`), the probe and section panels, the map's tools and the context menu put themselves on it as they open, and each says for itself whether it is open; none hears the key on its own. |
 | `products/fire/` | Active fire marks (`docs/fire.md`): one clustered GeoJSON source of the 24 h ending at the playhead (pinned to the window's end past it), read per sensor as one range over consecutive hour lines with a ±12 h margin so a playing run does not refetch; rebuilt only when the playhead's hour moves inside the window, age colors and the after-playhead filter are paint/filter expressions. Rides the stations' poll, card style and `?stations=fire`. A case's round is drawn as its story instead (`setHistory`): the whole window is read once and every detection up to the playhead stays, colored by overpass burst (detections more than `PASS_GAP_MS` apart start a new pass) — the newest pass yellow, the one before red-orange, older ones a dark burnt-red stipple — and the playhead sweeps it between frames (`sweep`, from `blendFrames`, as the exports sample it), rebuilding the features only when it crosses a detection time. `products/fire/windarrow.ts` draws the mean 10 m wind at the newest pass's detections from that pass's start to the playhead, downwind at `ARROW_KM_PER_MS`, off a series request to the case's own `wind10m` session or the one its `wind` block borrows (`fireWind` in `marks.ts`, opened like a mosaic member; a borrowed wind also runs the particles over the case's own fields, by valid time). |
 | `products/river/` | A case's river data (`docs/river.md`): the index and gauge lines (`index.ts`), the reaches' GeoParquet read by range (`parquet.ts`, `wkb.ts`), the network store (`store.ts`), the line layer (`layer.ts`, `palette.ts`), gauges and extents on the map with the case-panel controls (`case.ts`), the gauge's hydrograph in the probe panel (`gauge.ts`, `hydrograph.ts`). See "River layer" below. |
@@ -153,7 +172,7 @@ the number for good, set the budget to the measured total plus about 5%.
 ## Sessions and delivery
 
 A session is one bundle in its own worker with its own grid, tiles and
-tier. Every channel speaks one protocol (`booted` → `init` / `init-stream`
+tier. Every channel uses one protocol (`booted` → `init` / `init-stream`
 → `ready`, then `decode` → `frame`, `series`, `prefetch-window`), so
 `main.ts` holds any of them in the same field.
 
@@ -201,11 +220,47 @@ bound to its session by closure.
 
 A tab whose validator refuses a live manifest (`ManifestRejectedError`) or
 cannot open a live store (`StoreRejectedError`) reloads once per manifest
-(`primaryswitch.ts::reloadForNewerShell`, crc32 in `sessionStorage`). It is insurance, not a
-substitute for deploying the shell before the data
+(`primaryswitch.ts::reloadForNewerShell`, crc32 in `sessionStorage`). It is a fallback; the shell is still
+deployed before the data
 ([publishing.md](publishing.md)).
 
-New runs: a changed `manifestCrc32` on a polled pointer is a new run; a
+A live run is opened from its source's STAC Item (`data/stacfetch.ts`):
+the Item is rebuilt into the manifest and a pointer it stands for
+(`docs/stac.md`, "Rebuilding the manifest from the Item"), so everything
+downstream holds the same `LoadedManifest` either way. Where the Item is
+missing, fails `stac-item.schema.json` (one published before `xue:run` and
+the fields the manifest is rebuilt from), or rebuilds a manifest the
+validator refuses, the shell reads the pointer and the manifest instead,
+and polls that source through its pointer until a new run is opened, which
+asks the Item first again. An Item declaring a manifest schema newer
+than the shell reads is not fallen back from: it throws
+`ManifestRejectedError`, as the refused manifest itself does, and the
+open reloads the tab once per manifest crc (`reloadForNewerShell`), a poll
+that meets one reopening the run to get there. The same rule opens a mosaic's members, a
+borrowing run's lender (`fetchRunFromItems`, its lookups bounded by one 3 s deadline: the lender's live Item where it
+still names the cycle, else the cycle's own `<source>.<run>/item.json`, else
+the manifests), the workbench's and the compare page's runs, the showcase
+list (`showcase/items.json`, else `showcase.json`; a case whose feature
+the shell refuses keeps its place in the collection's order with its
+`showcase.json` row), a case (the Item it was
+listed from or `showcase/<case>/item.json`, else its manifest; an Item whose
+manifest crc is not the row's is passed over) and the point products
+(`data/pointerindex.ts`: the live Item's `index` asset, else the pointer).
+Each fallback names the document it could not read, and why, in one
+`console.warn` per document per page load (`data/fallbackwarn.ts`, which imports nothing, so a point product's page does not pull in the run readers).
+The fallbacks are transitional: they go once every live source, showcase
+case and point product publishes an Item the shell reads, and a showcase
+published outside this catalog publishes `showcase/items.json` too. The
+pointer and the manifest stay published (the delivery targets read the
+pointer, and an Item's `manifest` asset names the manifest); what goes is
+the shell opening a run by reading the pointer and fetching the manifest it
+names, so nothing new in the shell reads that way.
+
+New runs: a changed `manifestCrc32` on a polled Item (its `manifest`
+asset's `xue:crc32`) or pointer is a new run, unless the run and the
+manifest's path are the same and the column store alone moved, which is
+adopted in place (`adoptColumnsAcross`: a rebuilt manifest's poster
+metadata is this shell's serialization, so it is compared by value); a
 rolling observation window keeps the playhead by observation time, or
 follows the end if it was there (`checkForNewRun`, `PageState.resume`).
 
@@ -230,16 +285,19 @@ eviction, whole planes always. It never gates the playhead. It is not a
 `RasterSlot` (those own a `ForecastLayer`); a volume as the field is the
 primary and takes the layer itself, and the overlay empties.
 
-`manifest.ts::pickBundleVariant` chooses the rung from viewport, connection
+`tiers.ts::pickBundleVariant` chooses the rung from viewport, connection
 and the bundle's longitude span, then a cell budget
 (`budget.ts::planeCellBudget`: 2.5 M cells, halved on ≤ 4 GB, quartered on a
 constrained connection) against rung cells × `visibleGridShare`. A full
 satellite disk thus plays at lower rungs zoomed out but full on a storm.
-`?res=half|full` pins. Overlays take the half tier unless `?res=full`;
-overlays and mosaic members never re-tier.
+`?res=half|full` pins. Overlays take the half tier unless `?res=full`,
+except a swipe's B, which is read side by side with A and takes the rung a
+primary would, and re-tiers as a primary does (below) once the camera rests
+(`swipeview.ts::apply`, B's rung part of the key it opened for); overlays
+and mosaic members never re-tier on their own.
 
 When the camera rests (400 ms), `retierPrimary` (`primaryswitch.ts`, with the budget arithmetic passed in from `main.ts`) asks `settleBundleVariant`
-(a 20 % dead band so a boundary does not flap), opens the new rung beside
+(a 20 % dead band so the tier does not switch back and forth at a boundary), opens the new rung beside
 the old with `sessionRegistry.load(…, { replace, tier })`, keeps the old frame up
 until the new lands, then disposes the old session. The plane cache grows
 with frame size to hold the prefetch window (cap 256 MB, 128 MB on ≤ 4 GB)
@@ -248,8 +306,8 @@ and the window shrinks to fit it.
 ## Rendering
 
 - `layer.ts`: one quantized R8 plane, inverse Web Mercator, palette lookup
-  in the fragment shader, two frames blended by `u_mix`. **Never animate
-  raster opacity.**
+  in the fragment shader, two frames blended by `u_mix`. Never animate
+  raster opacity.
 - Sampling (`setSampling`, from `VariableSpec.sampling`): scalars are
   reconstructed bicubically, except a field whose cells are features
   rather than samples of a surface. The EFAS river fields are one cell
@@ -259,7 +317,7 @@ and the window shrinks to fit it.
   (`classes`), since the code halfway between two classes is a third.
 - Vectors: `setVectorField` uses RG8 (u red, v green, the packing
   `particles.ts` needs, interleaved once per frame) and colours by
-  `magnitude / levels.ts::vectorMaxMagnitude`. Only the wind pair is
+  `magnitude / charts.ts::vectorMaxMagnitude`. Only the wind pair is
   packed; a composite's guns stay three R8 textures (`FramePlanes`).
 - Contours: `setContours` finds lines per pixel from the dequantized value
   and its screen gradient. It depends on an encoder rule: every pressure
@@ -312,7 +370,7 @@ and the window shrinks to fit it.
 - Named peaks (`peaks.ts`): Protomaps tiles carry OSM peaks only from
   z11–14, so with relief on a symbol layer draws the Wikidata peaks in
   `web/public/peaks.json` (prominence ≥ 300 m, about 5,500). Prominence
-  sets the zoom each peak first shows at and wins label collisions. The
+  sets the zoom each peak first shows at and takes precedence in label collisions. The
   file is regenerated by hand with `scripts/build_peaks.py` and committed.
   It is fetched the first time relief turns on. The layer sits above the
   basemap POIs, so a tile's OSM copy of the same summit loses the collision.
@@ -405,7 +463,7 @@ and the window shrinks to fit it.
   `?res=` pins one): a reduced tier keeps every second or fourth cell, not
   their mean, so a total on it drops narrow bands and peaks and would change
   each time a zoom moved the tier. Turning a total on or off reweighs the
-  tier (`scheduleRetier`), and the cache cap that decides which windows are
+  tier (`scheduleRetier`), and the cache cap that determines which windows are
   offered is the full grid's.
   A typed window (the level row's field: `9h`, `2h`, `20m`, a bare
   number is hours) passes the same test as a preset (`windowFits` and the
@@ -534,7 +592,7 @@ and the window shrinks to fit it.
   the built style, so `syncBasemapStyle`'s diff leaves it alone. Recomputed
   on frame step, `moveend`, a ground change and the switch, one request in
   flight. Nothing is cast while the timeline plays (a march per frame
-  competes with the frame decoders, and a late mask is on the wrong side of
+  would run alongside the frame decoders, and a late mask is on the wrong side of
   the hills) or below `MIN_SHADOW_ZOOM` (9), where a mountain's shadow is a
   few DEM pixels; the switch stays on and the shadows return on the frame
   playback stops at, or when the camera comes close.
@@ -598,7 +656,7 @@ regular fields cannot be read without `grid.projection` having been ruled out, a
 the compiler finds what assumes them.
 
 `GridMap` (`gridMapFor(grid)`) answers `lonLatToCell`, `cellToLonLat`, `bounds`,
-`coverOfBounds` and `nominalStepDegrees`, the last for whatever wants a scale
+`coverOfBounds` and `nominalStepDegrees`, the last for any caller that needs a scale
 rather than a coordinate.
 
 - **Gaussian** (`grid.gaussian`): the regular fields stay what the shaders and the
@@ -686,7 +744,7 @@ setup link opens the plain rate.
 
 `sflux` publishes no pressure level and no phase. Once its manifest is read, the
 shell lists the isobaric bundles, `prmsl`, `ptype`, `cpofp` and `fzlvl` of the same cycle's
-`gfs` manifest beside its own (`borrowBundles`, `BORROWED_BUNDLES`), with their
+`gfs` manifest (read from Items, `fetchRunFromItems`) beside its own (`borrowBundles`, `BORROWED_BUNDLES`), with their
 paths made absolute. From there they are ordinary bundles of the run: the rail,
 the level row, the lines and the probe read them from GFS's 0.25° stores, and
 nothing is copied. A cycle GFS has not published leaves `sflux` without them.
@@ -782,14 +840,14 @@ What is on screen is one object, `view: ViewState`. The rail
 the inverse of `parseView`) are projections of it; nothing else keeps a
 copy.
 
-Three rail sections, one kind of press each: **fields** (a radio: core
+Three rail sections, one kind of press each: fields (a radio: core
 tiles from `FORECAST_MODELS[].railCore`, the on-screen tile, and MORE →
 `#field-sheet`, which opens on the classic charts — a fill and the lines
 read over it, one press each, from `chartpresets.ts`, listing only those
 the run ships both halves of, and the 1000–500 hPa thickness for the
 one that draws it — and whose fire group lists the three fire
-fields — only the hotspot is a core tile; on NASA GIBS its two colour tiles alone), **overlays** (switches: pressure lines, particles, a
-volume, the precipitation setup's derived layers), **marks** (switches: storms,
+fields — only the hotspot is a core tile; on NASA GIBS its two colour tiles alone), overlays (switches: pressure lines, particles, a
+volume, the precipitation setup's derived layers), marks (switches: storms,
 soundings, airports, stations, fires; the storms' options hang from a TC
 chip on the level row while tracks are drawn). Switches carry
 `data-toggle` and a ring, sheet triggers `data-dialog` and a chevron.
@@ -846,7 +904,7 @@ optional tile; a bundle the shell does not know renders generically.
 `web/src/data/registry.ts` is the registry document trimmed for the shell
 (`docs/registry.md`), generated by `xue registry --shell
 web/src/data/registry.ts` and never edited by hand. The shell takes from it
-what the encoders decide: the source ids (`ForecastModelId`) and each
+what the encoders define: the source ids (`ForecastModelId`) and each
 source's label, product, pointer, observation flag, core bundles and
 cadence (`FORECAST_MODELS`); the isobaric and turbulence levels; the
 family lists (`SURFACE_DIAGNOSTIC_IDS`, `OCEAN_IDS`, `SOIL_IDS`,
@@ -854,7 +912,7 @@ family lists (`SURFACE_DIAGNOSTIC_IDS`, `OCEAN_IDS`, `SOIL_IDS`,
 vector, composite and volume bundle; the parameter, producer, aerosol and
 ensemble blocks `identity.ts` matches a file against (`ENSEMBLE_IDS` are
 the variables carrying an `ensemble` block); the `quality` codebooks the
-chart ranges in `levels.ts` and `pressure.ts` are drawn over
+chart ranges in `charts.ts` and `pressure.ts` are drawn over
 (`codebooks.ts`); and the storm agencies, models and basins. What stays
 hand-written, keyed by id, is chart knowledge: palettes, ceilings and
 legend steps, contour intervals, the rail's core tiles and families,
@@ -864,7 +922,7 @@ legends and readouts only.
 
 Default field: with no `?type=` and nothing pressed this session
 (`variableChosen`), `FORECAST_MODELS[].defaultVariable`, else
-`DEFAULT_VARIABLE`. A chosen layer survives a model switch.
+`DEFAULT_VARIABLE`. A chosen layer is kept across a model switch.
 
 ## Probe panel
 
@@ -1038,15 +1096,117 @@ under them. It links back with `?section=` or `?point=` and `?time=`.
   never leaves a plot under its least. The choice is the device's
   (`localStorage`), not the address's.
 
+## Swipe comparison
+
+Another run (B) drawn on the same map as the view on screen (A): A on the
+left of a vertical split the viewer drags, B on the right, at the
+playhead's valid time. B is the same model's other kept cycle (the run
+sheet's "Swipe" press on a row) or another forecast model's live run (the
+dataset sheet's press beside a row; on the model that is B already the
+press reads as pressed and closes the comparison), named in the address as
+`?vs=<model>.<YYYYMMDDHH>` or `?vs=<model>`.
+
+Either side may also be a live radar window: MRMS or JMA beside a model's
+`prate`, MRMS, CMA or CWA beside `cref` (HRRR, RRFS). Which datasets can be
+a side is `swipe.ts::swipeComparable`: any forecast, and an observation
+window that publishes a radar field (`RADAR_SWIPE_FIELDS`), told for A by
+the bundles its run publishes and for `?vs=` by the registry's core
+bundles; a mosaic, a satellite, a volume and the aurora are not. On a radar
+A the timeline is the window's, its frames minutes apart, and a forecast B
+holds each of its frames until its next step; on a forecast A a radar B
+shows its latest frame not later than the playhead, held for one radar
+step (until B's next frame), and nothing outside its window. The dataset sheet favours radar as
+A: it offers every forecast beside a radar window (whether a model
+publishes the field is known only once its run is read), and no radar
+beside a forecast, which `?vs=mrms` still opens.
+
+A radar publishing only reflectivity (CMA, CWA: `cref`) sets against a
+model's rain rate through Marshall–Palmer, Z = 200·R^1.6
+(`swipe.ts::zrCounterpart`). When B lacks A's bundle but has the other of
+the pair, B opens that one and its palette is A's ramp in B's codes
+(`palettes.ts::buildPaletteOnRamp`): each of B's codes is carried into A's
+units and coloured where A's ramp has it, so B reads on A's legend
+unchanged and no shader, plane or value changes. A code with no
+counterpart (no rain) is not painted. B's tag names the conversion, its
+title the relation. Z-R is a climatological fit for stratiform rain: it
+undercounts convective cores, and snow, hail and the bright band read as
+rain rates they are not, so the pair is for where and when, not how much.
+
+B is a mosaic member in all but name: `swipeview.ts` reads its run
+(`fetchRunFromItems` for a cycle, `fetchLiveRun` for a live run), gives it a
+slot of its own (`makeSlot("member")`) and opens a session on B's manifest
+for the bundle A shows, filed in the registry under the member's key. The
+slot is listed with the mosaic members' (`main.ts::memberSlots`), so the
+frame selection steps it by valid time (`main.ts::swipeOffsetForFrame`,
+`swipe.ts::heldFrameIndex`): a 12Z run sits under an 18Z one at the same
+moment, and each of B's frames holds until B's next one, its last for the
+step before it. That is each frame's own step where a mosaic member holds
+for its axis's shortest: a forecast's steps widen along the run, and an
+hourly A over a three-hourly stretch of B would otherwise blink empty.
+
+A's timeline marks where B has anything to show (`swipeview.ts::syncTrack`,
+the arithmetic in `swipe.ts::overlapOnAxis`): the first and last of A's
+frames B holds a frame at, as fractions of the track, the slider's own
+scale. A 3px accent bar sits under the ticks over that span and the track
+either side of it is dimmed; with no overlap the whole track is dimmed and
+B's tag says so. The band's title and the slider's description name the
+span in valid times. It is placed in percent of the track, as the total's
+range is, so the narrower capsule on a phone and a resize need nothing of
+their own; every render of the comparison (B opened or re-read, A opened
+again, including the radar poll's re-open, the locale) places it again,
+and closing the comparison hides it. B's slot
+sits under the same anchor as A's slot for the bundle, and its layer is
+pointed at its session the way A's is, so the two sides draw alike, B on
+its own grid.
+
+Both sides are clipped on screen (`ForecastLayer.setScreenClip`, a
+`gl_FragCoord.x` test in CSS pixels scaled to the drawing buffer): A's
+layers (the fill, the lines, the phase and derived layers) keep the left,
+B's the right. A transparent cell on one side therefore never shows the
+other run through it. Lines over A's field are drawn on B's side from B's
+run in a second slot of B's (`swipeview.ts::applyLines`), opened after B's
+field and following A's choice of surface. The wind particles are A's
+wind, so their trails are scissored to A's side
+(`WindParticleLayer.setScreenClip`). The isobars' values and centres are
+traced on both sides: A's controller off A's lines, a second
+`createContourLabels` (`main.ts::compareLabels`, its own source and layers)
+off B's lines or B's field where A's field is the lines, each cut at the
+split to its own side (`swipe.ts::clipFeaturesToSide`, by screen position,
+again whenever the split moves). The thickness labels have no twin on B's
+side and stand down while a comparison is open. An exported picture draws
+the split and both tags over the map (`gifexport.ts::drawSides`), since the
+page's handle is not on the map's canvas. The pin reads A, and B beside it where B shows the
+same field (not through Z-R, not a total): B's reading at the playhead
+and A less B under the value, and B's series dotted over the row the field
+stands for (`meteogram.ts::drawCompared`), each of A's frames reading the
+frame of B's the map shows beside it (`main.ts::swipeOffsetForFrame`).
+
+A run lacking the bundle (and its Z-R counterpart) or a volume leaves B's
+side empty and says so on B's name. Every open of A (a field switch, a pinned
+cycle, the live poll's re-open of a radar window every few minutes) opens
+B again beside it, and a live B is read again then: an unchanged run costs
+one revalidated read, a moved one replaces B's. A radar window on B's side
+is read again every two minutes as well, since nothing re-opens A for it.
+A kept cycle the bucket stops keeping fails its next read, which closes the
+comparison with a note under the run stamp. A case, a mosaic and a record
+offer no comparison, and moving A to another dataset closes one. The
+split's position is not in the address. On a phone the tags take a short
+spelling (`A · 18Z`, `B · ECMWF 12Z`), and each is held to its side's room
+clear of the edge controls.
+
 ## Compare page
 
 `compare.html`: every live forecast model at one point on one clock, plus
 the nearest airport's METARs. No map, no playback: `pages/compare/series.ts`
-opens each store in a Zarr worker, sends one `series` per variable and
-terminates it. `pages/compare/axis.ts` is pure arithmetic
+opens each bundle's series companion, or its map store where it ships none
+(`pointStoreOf`), in a Zarr worker, sends one `series` per variable and
+terminates it. A companion's codes may be sixteen-bit, so cells are tinted by
+value (`palettes.ts::rampLookup`), never by indexing a palette with a code. `pages/compare/axis.ts` is pure arithmetic
 (`tests/web/compare.test.ts`). The cell is `probeCell` on the full tier, so
 it matches the viewer's probe; regional models appear only inside their
-domain (`modelCoversPoint`). State is `lat`, `lon`, `span`, `fields`;
+domain (`modelCoversPoint`). A place is found by name with the
+viewer's own search field (`map/placefield.ts`); its point goes through the
+coordinate fields, and the name is not kept in the link. State is `lat`, `lon`, `span`, `fields`;
 hidden and pinned models are `localStorage`.
 
 ## API console
@@ -1060,8 +1220,8 @@ and column (`pages/apiconsole/locate.ts`: the server's `probe_cell` rule, with
 `floor(x + 0.5)` where the viewer's `probeCell` uses `Math.round`, the
 canonical query and `run_directory`). Grid reads go only through
 `/v1/cell`: `/v1/point` is not offered, so the page shows the cell-addressed
-way a client should ask. The live run is the Collection's
-pointer on the API's `dataOrigin`. State is the page's query, spelled as
+way a client should ask. The live run is the source's Item on
+the API's `dataOrigin`, else the Collection's pointer. State is the page's query, spelled as
 the request's. English only, like the OpenAPI reference; `noindex` and
 out of the sitemap. Pure parts: `tests/web/apiconsole.test.ts`.
 
@@ -1074,11 +1234,13 @@ of its overview at once (`products/tc/seasonlayers.ts`: one GeoJSON segment per
 synoptic step, by Saffir–Simpson class, the strongest on top, the basin
 chip filtering and framing them); pointing at a track or a row names and
 thickens it, and picking one loads that storm, which the storm layers draw
-above the season's tracks, faded. `?season=YYYY` is written back on a
-season and `?storm=<ATCF id>&issue=YYYYMMDDHH` on a storm, each with the
-basin chip's `?basin=` (kept across seasons that have the basin, dropped
-by a linked storm of another); without a season or a storm the page opens
-on the season running now.
+above the season's tracks, faded. `#season=YYYY` is written back on a
+season and `#storm=<ATCF id>&issue=YYYYMMDDHH` on a storm, each with the
+basin chip's `basin=` (kept across seasons that have the basin, dropped
+by a linked storm of another), in the fragment, so every view is the page
+`/typhoon` to a crawler; the page follows a fragment edited by hand
+(`hashchange`). Without a season or a storm it opens on the season running
+now.
 `products/tc/archive.ts` reads the catalog, the season and month indexes and one
 storm's spans of `best.jsonl`, `forecasts.jsonl` and `errors.jsonl` by
 Range, and turns them into what the page draws: `stormAt` builds the storm
@@ -1134,13 +1296,13 @@ open card hides the legend, shows the whole title and takes half the screen
 at most. The list (`/showcase`) is written
 with the listed cases' cards and their `ItemList` (`showcase-cases`), which
 `showcase.ts` replaces once the catalog loads and keeps when it does not.
-`lastmod` in the sitemap is the later of the catalog's `generatedAt` day and
-`sitepages.ts::PAGES_REVISED`, the day the pages' own copy last changed
-(moved by hand, and the datasets' pages' `lastmod` alone); the pages appear with the next Pages
+`lastmod` in the sitemap is the day of the last commit to the files a page
+is made from (`sitepages.ts::PAGE_SOURCES`, through `gitdates.ts`), for a
+case and the list the later of that and the catalog's `generatedAt` day; a
+checkout without history (shallow, or no git) writes no date but the
+catalog's, so the deploy job checks out the whole history; the pages appear with the next Pages
 deploy after a catalog upload, and a build without a catalog writes none
 (the dev and preview servers still serve the viewer at any case's path).
-The case pages of #223 (`/cases/…`) are redirected by `web/public/_redirects`
-(`/:lang/cases/:id` → `/:lang/showcase/:id`).
 
 Airport pages: `web/tooling/airportpages.ts` writes one static page per
 airport in `web/tooling/airports.json` and an index grouped by country
@@ -1149,9 +1311,9 @@ airport in `web/tooling/airports.json` and an index grouped by country
 is checked in and edited by hand (names and the city served in the page languages from Wikidata,
 the IANA zone computed once with tzf), validated at build, and is the only
 membership: a page never depends on the live product, so every build has
-them, and their sitemap `lastmod` is the later of the list's `updated` day
-and `airportpages.ts::AIRPORT_PAGES_REVISED` (moved by hand when the pages'
-own copy changes). A page's `og:image` and the `ImageObject` of its
+them, and their sitemap `lastmod` is the day of the last commit to
+`airportpages.ts::AIRPORT_PAGE_SOURCES` (the list among them), or the list's
+`updated` day without history. A page's `og:image` and the `ImageObject` of its
 `WebPage` are the airport's share card, named by the published
 `airport-images/index.json` ([`docs/airport.md`](../airport.md) §8) that
 `discovery.ts` reads at build; without it the pages keep the site's card,
@@ -1161,7 +1323,7 @@ compare page and its nearest listed neighbours; the weather is the live
 block, `web/src/products/airports/live.ts`, built as the `airport` entry of
 `vite.config.ts` (a few kB plus chunks shared with the shell, no MapLibre)
 and linked by the pages from the bundle. It reads the product the way the
-probe does (`products/stations/fetch.ts`: pointer, index, one range read of the
+probe does (`products/stations/fetch.ts`: the live Item or the pointer, index, one range read of the
 station's line), takes its words from the page's `#live-config`, and
 renders the newest METAR raw and decoded, the day's observed high and low on
 the airport's clock (`products/airports/today.ts`), the TAF and its groups, and the
@@ -1193,8 +1355,8 @@ Wikipedias cite them. A name a naming committee adds is added by hand.
   colour scale on the left edge; one 48px tile per layer on the right; one
   capsule at the bottom, ≤ 960px. The range input is transparent and only
   carries hit area, keyboard and accessible name.
-- Round controls, zoom tile, rail and credit mark share **one 44px column
-  at one right offset** (20px, 16px on phones); keep new controls on it.
+- Round controls, zoom tile, rail and credit mark share one 44px column
+  at one right offset (20px, 16px on phones); keep new controls on it.
   The credit line shows only above 1400px.
 - Each layer keeps the ground its palette needs, so chrome and map tokens
   are separate. Things floating on the map use `--map-ink` /
@@ -1203,7 +1365,7 @@ Wikipedias cite them. A name a naming committee adds is added by hand.
   layers insert below it, and the rivers (lines from z9, the tiles' limit) draw
   right above it, over the fields.
 - Theme and locale switch in place, never by reload (`onThemeChange`,
-  `onLocaleChange`). **`map.setStyle` drops the custom WebGL layers**, so
+  `onLocaleChange`). `map.setStyle` drops the custom WebGL layers, so
   `syncBasemapStyle` diffs layer properties instead (`basemap.ts::applyBasemapStyleDiff`). `index.html` repeats
   theme detection inline so the first paint is on the right ground.
 - **`isDark`, `locale`, `htmlLang`, `basemapLang`, `displayZone` are live
@@ -1211,6 +1373,18 @@ Wikipedias cite them. A name a naming committee adds is added by hand.
 - The Protomaps key allows the production domains and `localhost`, not
   `127.0.0.1` (Playwright's origin, hence stubbed tiles). See the real
   basemap at `http://localhost:4173`.
+- Stylesheets are parts beside their owners (`ui/base.css` with the
+  tokens, `map/map.css`, `app/chrome.css`, `features/probe/probe.css`,
+  `pages/compare/compare.css`, …) and one sheet per page beside its entry
+  (`app/main.page.css`, `pages/compare/compare.page.css`, …) that imports the
+  parts the page uses; the entry imports its sheet alone, and Vite inlines
+  the parts into the page's one CSS file. Every part has a place in one
+  order (`CASCADE` in `tests/web/stylesheets.test.ts`, the order of the
+  single stylesheet they were cut from) and a sheet imports a subsequence of
+  it, so a page's rules keep one cascade whichever parts it leaves out. Only
+  the three pages with a map (viewer, typhoon, workbench) load MapLibre's
+  own sheet, first. A new rule goes into the part that owns what it styles;
+  a page that starts using a part adds it to its sheet at its place.
 
 ## i18n, time and URL state
 
@@ -1218,7 +1392,7 @@ Wikipedias cite them. A name a naming committee adds is added by hand.
   against `en.ts`, the source of truth and the only one with design notes.
   Only English is bundled; every other dictionary is a chunk of its own
   (`i18n.ts::loadLocale`), the page's one fetched as `i18n.ts` evaluates
-  and awaited by each page entry (`await localeReady`) before its first
+  and awaited by each page entry (`localeReady`, through `bootPage`) before its first
   render, so `t` stays synchronous and reads English for a dictionary that
   is not in. `setLocale` loads, then swaps; a failed load leaves the page in
   its language. The build tooling imports `alllocales.ts`, which registers
@@ -1233,12 +1407,13 @@ Wikipedias cite them. A name a naming committee adds is added by hand.
   `auto` it is the browser's, or the pinned point's (`tzf-wasm`, a 4 MB
   index loaded on first pin); an open showcase case stands in for the
   browser with its own zone (its row's `timeZone`, or the one at its box's
-  centre), and a pin still wins over it; the settings sheet can hold it on the
+  centre), and a pin still takes precedence over it; the settings sheet can hold it on the
   browser's zone, UTC or any IANA zone instead (`xue-zone` in storage, not
   in the URL). Run cycles and showcase cards stay UTC.
 - Query state is parsed in `urlstate.ts`, except the language (the path's
-  prefix, and an old `?lang=`: `i18n.ts`),
-  `?theme=` (`theme.ts`) and `?units=` (`units.ts`); the table below lists
+  prefix, or `?lang=` on a build with no language copies: `i18n.ts`),
+  `?theme=` (`theme.ts`), `?units=` (`units.ts`) and `?grid=`
+  (`map/grid/gridstate.ts`); the table below lists
   every parameter of the main page. Unknown values fall back to defaults.
 - The camera is the fragment `#map=<zoom>/<lat>/<lon>`, so a pan never
   touches the query. `parseCameraFromHash` only says whether a link fixed
@@ -1324,8 +1499,8 @@ path (`sitepaths.ts`, no runtime imports): English at the root (and the
   right after `<meta charset>` of every page by the `languageChooser`
   plugin (dev and build) and dropped from the other languages' copies,
   sends a reader whose stored (`xue-locale`) or browser language is
-  another locale to its prefix, path, query and fragment kept; a crawler, a
-  prefixed page and a link still carrying `?lang=` stay. Switching in place
+  another locale to its prefix, path, query and fragment kept; a crawler and a
+  prefixed page stay. Switching in place
   (`setLocale`) stores the choice and moves the prefix with
   `replaceState`; `applyStaticMessages` re-points every link to a shell
   page (`localizedHref`).
@@ -1333,13 +1508,8 @@ path (`sitepaths.ts`, no runtime imports): English at the root (and the
   [building-on-xue.md](building-on-xue.md)) has neither the copies nor the
   chooser: `LANGUAGE_PATHS` is false there, the locale is `?lang=`, else
   stored, else the browser's, and a case stays `?case=<id>` on the page.
-- Old links, moved by the shell with `replaceState` on boot:
-  `?lang=<tag>` on any page goes to that prefix without the parameter;
-  `/?case=<id>[&lang=]` to `/<prefix>/showcase/<id>`; then `?model=` on a
-  home to the dataset's path (`/?model=hrrr&lang=ja` → `/ja/hrrr`).
-  `i18n.ts` places the language and the case, `main.ts` the dataset. The
-  deployment is static files alone: no Pages Function.
-  `web/public/_redirects` moves #223's `/cases/…` pages to `/showcase/…`.
+- The deployment is static files alone: no Pages Function and no
+  redirects.
 - Agent discovery: `web/public/_headers` puts `Link` headers (llms.txt,
   sitemap, API catalog) on `/`, serves `llms.txt` as `text/markdown` and
   `/.well-known/api-catalog` (RFC 9727, pointing at the API's OpenAPI
@@ -1371,10 +1541,6 @@ dataset; a case is at `/showcase/<id>`.
   with no page and the home while it shows the default and no dataset was
   chosen. `searchForVariable` drops `model` from the query;
   `searchForLiveModel` puts it back for a dataset with no page.
-- Old links: `legacyModelLocation` (`modelpaths.ts`) maps
-  `/?model=<alias>` (`/ja/?model=` alike) to `/<id>?<rest>`, a case-only or
-  unknown dataset to `/` without the parameter, and leaves a dataset with
-  no page alone; it is the last of the steps above.
 - Pages: `sitepages.ts::renderModelPage` writes `<id>.html` (and
   `<prefix>/<id>.html`) with the head from `modelpage.ts`, in the page's
   language (title, description, canonical, hreflang, social card), and the
@@ -1409,19 +1575,20 @@ dataset; a case is at `/showcase/<id>`.
 
 ### URL parameters
 
-Every parameter the main page (`index.html`) reads. **Written** means the
+Every parameter the main page (`index.html`) reads. In the URL column, "written" means the
 shell writes it back into the address bar as the view changes
 (`syncUrl` → `searchForView` + `searchWithScene`, `mapprefs.ts`,
-`theme.ts`), so a copied link reproduces the view; **read once** means it
+`theme.ts`), so a copied link reproduces the view; "read once" means it
 is read at load, kept in the link as given, and needs a reload to change.
-**Stored** names the `localStorage` key a parameter falls back to when the
+The Stored column names the `localStorage` key a parameter falls back to when the
 link says nothing; the link always outranks storage. A switch accepts
 `on/1/true/yes` and `off/0/false/no` (`SWITCH_ALIASES`).
 
 | Parameter | Values | Default | URL | Stored | Notes |
 |---|---|---|---|---|---|
-| `model` | dataset id or alias (`MODEL_ALIASES`) | — | moved to the path; written for a dataset with no page | — | An old link's: redirected to `/<id>` ([Dataset paths](#dataset-paths)); a case-only or unserved id goes to `/`; `mrms3d` stays as given. |
-| `case` | showcase case id | — | moved to the path | — | An old link's: redirected to `/showcase/<id>` ([Language paths](#language-paths)). Written only by a build with no case pages. |
+| `model` | dataset id (`modelFromParam`) | — | moved to the path; written for a dataset with no page | — | On a home, moved to `/<id>` ([Dataset paths](#dataset-paths)); a case-only or unserved id goes to `/`; `mrms3d` stays as given. |
+| `case` | showcase case id | — | — | — | Read and written only by a build with no case pages ([Language paths](#language-paths)); the site's case is the path. |
+| `vs` | `<model>.<YYYYMMDDHH>` or `<model>` | none | written | — | The [swipe comparison](#swipe-comparison)'s other run: a forecast model's kept cycle or live run, or a radar window's live run (no cycle); dropped in a case. |
 | `type` | field alias, bundle id, pressure surface, or `precipsetup` | dataset default | written | — | The primary; a pressure surface is the lines alone. `precipsetup` is the [precipitation setup](#precipitation-setup) on `prate`. |
 | `lines` | pressure surface, or `none` in the setup | none (setup: `prmsl`) | written | — | Lines over a filled field. |
 | `flow` | `qflux<level>` or `wind<level>` | `qflux850` | written | — | The setup's particle flow; dropped outside the setup. |
@@ -1446,7 +1613,7 @@ link says nothing; the link always outranks storage. A switch accepts
 | `tcmembers` | switch | off | written | — | Ensemble members. |
 | `grid` | comma list of `mgrs`, `utm`, `gars`, `bng`, `latlon`, or `off` | none | written | `xue-grid` | Reference grids (settings sheet). |
 | `units` | preset and overrides (`units.ts`) | `auto` (region) | read once | `xue-units` | The settings sheet writes storage, not the link. |
-| `lang` | locale code | the path's prefix | moved to the path | `xue-locale` | An old link's: redirected to that locale's prefix. Read only by a build with no language copies. |
+| `lang` | locale code | the path's prefix | — | `xue-locale` | Read only by a build with no language copies; the site's language is the path's prefix. |
 | `theme` | `light`, `dark` | system | written on switch | `xue-theme` | |
 | `res` | `auto`, `half` / `low`, `full` / `high` | `auto` | read once | — | Pins a resolution tier for the session. |
 | `backend` | `xue`, `zarr` | `zarr` | read once | — | Comparison switch: the `.xue` container where a run ships one. |
@@ -1539,7 +1706,7 @@ interface XueViewer {
 - **`map` is outside the `version` promise.** It is MapLibre's own object and
   changes with MapLibre upgrades. The shell's layer and source ids carry no
   prefix, so an embedder prefixes its own and adds, never edits or removes,
-  the shell's. Its layers survive a theme or locale switch, because
+  the shell's. Its layers are kept across a theme or locale switch, because
   `syncBasemapStyle` patches properties in place and never calls
   `map.setStyle`.
 - Listener exceptions are caught and logged; they never reach the shell.
@@ -1553,11 +1720,8 @@ JSON-LD; `pagemeta.ts` rewrites title, canonical and `og:url` per view (a
 case is its own page `/showcase/<id>`, a live view is its dataset's page
 `/<id>` or the home `/` ([Dataset paths](#dataset-paths)), each language's
 copy is canonical to itself ([Language paths](#language-paths)); `typhoon`
-opened bare is the page `/typhoon` whichever storm it shows, and opened on
-a `?storm=` link is `noindex, follow`, canonical to itself with no
-alternates, decided from the address before anything loads: the storm's
-static page is its one indexable address, and a canonical that only the
-loaded archive could name was never seen by a crawler's render). Addresses are written without `.html`: Pages answers a
+is always the page `/typhoon`, indexable: its view is in the fragment
+(`#storm=`), and a storm's static page is its one indexable address). Addresses are written without `.html`: Pages answers a
 `.html` request with a 308 to the bare path, and a canonical, hreflang or
 sitemap entry that redirects is never indexed. Update `web/public/llms.txt` when `xuebuild/sources.py` changes
 what a model publishes or `urlstate.ts` gains a parameter.

@@ -351,7 +351,6 @@ export const en = {
   modelGroupPages: "Airports & storms",
   airportIndexHeading: "Airport weather",
   fieldGroupOther: "Other",
-  fieldGroupImagery: "Daily imagery: NASA GIBS",
   gibsTrueColor: "TRUE",
   gibsFalseColor: "FIRE",
   gibsTipTrue: "True colour",
@@ -415,11 +414,6 @@ export const en = {
    * the track reads in months rather than in days. */
   creditsCfs: "Seasonal forecast: CFSv2, 9 months, 6-hourly",
   creditsEcmwf: "Contains modified ECMWF data, CC BY 4.0",
-  /** The IFS HRES line carries the attribution ECMWF's licence asks for on
-   * an adapted work, and names Open-Meteo, which forwards the centre's
-   * real-time archive and is where the resampling to 0.1° happens. */
-  creditsIfsHres:
-    "Adapted from ECMWF IFS by ECMWF, licensed under CC BY 4.0; via Open-Meteo; IFS HRES ~9 km, resampled to 0.1°",
   creditsMrms: "Radar observations: MRMS, contiguous US",
   creditsNexrad: "Single-site radar: base reflectivity and velocity, US",
   /** The JMA line carries the attribution its terms of use ask for (a
@@ -479,6 +473,12 @@ export const en = {
    * the notice to sit where the zone is used. */
   creditsTimezones:
     "Time zones of pinned points and cases: © OpenStreetMap contributors via timezone-boundary-builder, tzf-dist, tzf-rs and tzf-wasm (ODbL)",
+  /** The place search's names and centers are Overture Maps divisions,
+   * whose OpenStreetMap part is ODbL, ranked with Kontur populations
+   * (CC BY 4.0) where Overture has none; the data's NOTICE.md asks for
+   * OpenStreetMap, the Overture Maps Foundation and Kontur by name. */
+  creditsPlaces:
+    "Place search: Overture Maps divisions (ODbL), © OpenStreetMap contributors, Overture Maps Foundation; populations from Kontur (CC BY 4.0)",
   /** The documentation site under /docs/: written in English only, which
    * the row says in every language. */
   creditsDocs: "Specifications, developer notes and the Rust API (English)",
@@ -487,6 +487,34 @@ export const en = {
   caseTag: "Case",
   caseSummaryAria: "Case summary",
   runCycle: "Model run",
+  // The run picker (runpicker.ts): the live cycle and any other the
+  // bucket keeps. "Not latest" stands beside a pinned cycle's stamp in the
+  // warning ink; the notice says a pinned cycle was dropped and the view
+  // moved to the live one at the same valid time.
+  runLatest: "Latest",
+  runNotLatest: "Not latest",
+  runUpdated: "Data updated",
+  runUpdatedNow: "Now on the {run} run",
+  runUpdatedDropped: "The {old} run is no longer kept · same valid time",
+  // The swipe comparison (swipeview.ts): another run drawn on the
+  // right of a split the viewer drags, the view on screen on the left.
+  swipe: "Swipe",
+  swipeExit: "Close the comparison",
+  swipeActive: "Comparing",
+  swipeMissing: "no such field",
+  swipeGone: "{run} is no longer kept · comparison closed",
+  swipeSplitAria: "Comparison split",
+  swipeWithAria: "Swipe against {name}",
+  // The span on the timeline where the swipe's B has a frame (swipeview.ts::syncTrack),
+  // its band's title and the slider's description; {span} is two valid times.
+  swipeOverlap: "B has frames: {span}",
+  swipeNoOverlap: "No overlapping hours",
+  // B drawn from the other of the reflectivity/rain-rate pair, on A's
+  // ramp (swipe.ts::zrCounterpart): B's model rate under a radar's dBZ, a
+  // radar's dBZ under a model's rate; the title names the relation.
+  swipeZrRate: "rain rate as dBZ (Z-R)",
+  swipeZrReflectivity: "reflectivity as rain rate (Z-R)",
+  swipeZrTitle: "Converted with Marshall–Palmer, Z = 200R^1.6",
   // A record of days (a case whose timeline is `daily`) has no cycle:
   // the line that names one names the days the record spans.
   recordSpan: "Record span",
@@ -618,7 +646,17 @@ export const en = {
    * the reader's position; the second name replaces it when that fails. */
   viewLocateAria: "Show my location",
   viewLocateFailed: "Location unavailable",
+  /** The place search on the map's control column (map/placesearch.ts) and
+   * on the compare page: the magnifier's name and the field's, the field's hint, and the
+   * one row shown when nothing matches or the search could not load. */
+  placeSearchAria: "Find a place",
+  placeSearchPlaceholder: "City, region or country",
+  placeSearchEmpty: "No place found",
+  placeSearchFailed: "Place search unavailable",
   viewGlobeAria: "Globe",
+  /** The view tile's last button on a phone (map/viewcontrol.ts): it opens
+   * the switches folded behind the globe. */
+  viewMoreAria: "More map tools",
   viewTerrainAria: "3D terrain",
   viewContoursAria: "Contour lines",
   viewResetNorthAria: "Reset to north",
@@ -938,9 +976,6 @@ export const en = {
   varLabelRelvAtLevel: "{level} hPa relative vorticity",
   varLabelThetaeAtLevel: "{level} hPa equivalent potential temperature",
   varLabelCatAtLevel: "{level} hPa clear-air turbulence (EDR)",
-  // The 5880 gpm contour, "588" on a Chinese chart — the line the western
-  // Pacific subtropical high is defined by.
-  legendSubtropicalHigh: "588 line",
   webglUnavailable: "This browser does not provide a WebGL2 context",
   pointerRequestFailed: "Live pointer request returned HTTP {status}",
   manifestRequestFailed: "Manifest request returned HTTP {status}",
@@ -1008,12 +1043,7 @@ export const en = {
   showcaseLink: "Cases",
   showcaseBack: "← All cases",
   showcaseHome: "Live forecast",
-  showcaseTitle: "Showcase cases",
   showcaseHeading: "Weather events, replayed",
-  /** The italic sub-title beside the heading. */
-  showcaseArchive: "archive",
-  showcaseIntro:
-    "Each case is a slice of one past weather event — an archived forecast run, or observations — through the same encoder, cropped to the region and hours it happened in.",
   showcaseMetaDescription:
     "Replays of past weather events: cropped forecast and radar datasets for typhoons, rainstorms, heatwaves and more",
   showcaseLoading: "Loading case catalog",
@@ -1028,7 +1058,6 @@ export const en = {
   showcaseRegionLabel: "Region",
   showcaseGridLabel: "Grid",
   showcaseSizeLabel: "Size",
-  showcaseVariablesLabel: "Fields",
   showcaseHours: "{count} h",
   showcaseCaseAria: "Open case {title}",
   showcaseListAria: "Showcase case list",
@@ -1088,7 +1117,6 @@ export const en = {
     "Before the modern satellite era (1980 in IBTrACS), tracks and intensities are less certain. Storms with no wind speed this season: {missing} of {count}.",
   tcHistoryDuplicateNote:
     "IBTrACS warns that some storms before 1950 were not matched, so one storm can appear several times and the count runs high.",
-  tcPageTitle: "Past tropical cyclone",
   tcPageMetaDescription:
     "A past tropical cyclone: the centres' best tracks, every archived forecast made for it, and how far each one missed.",
   tcPageLoading: "Loading storm",
@@ -1154,7 +1182,6 @@ export const en = {
   radarTileTip: "Single-site radar",
   varRadarSite: "SITE",
   glyphRadarSite: "D",
-  radarProductAria: "Radar product",
   radarLatest: "newest",
   radarCloseAria: "Back to the mosaic",
   radarReflectivity: "Reflectivity",
@@ -1448,16 +1475,14 @@ export const en = {
   compareLink: "Compare",
   compareTitle: "Compare forecasts",
   compareHeading: "Model comparison",
-  compareEyebrow: "point",
   compareIntro:
     "Every live forecast model at one point, on one clock: what each run says for the hours ahead, beside the nearest airport's own reports.",
   compareMetaDescription:
-    "Compare GFS, ECMWF, AIFS, IFS HRES and HRRR forecasts at one point, hour by hour, against the nearest airport's METAR reports.",
+    "Compare GFS, ECMWF, AIFS and HRRR forecasts at one point, hour by hour, against the nearest airport's METAR reports.",
   compareLatitude: "Latitude",
   compareLongitude: "Longitude",
   compareLocate: "Use my location",
   compareLocateFailed: "Location unavailable",
-  compareOnMap: "On the map",
   compareSpan5: "5 days",
   compareSpan15: "15 days",
   compareFieldsAria: "Fields to compare",
@@ -1472,7 +1497,6 @@ export const en = {
   compareHidden: "Hidden models",
   compareRun: "Run",
   compareObservationsFrom: "Reports from {icao}",
-  compareNoAirport: "No airport within 40 km",
   compareHours: "Hours",
   compareNow: "now",
   compareCells:
@@ -1493,7 +1517,6 @@ export const en = {
   metricsMetaDescription:
     "When each this platform forecast run went live, measured from the publish workflows: latency after the cycle time, missing cycles, and what was live at the ERCOT day-ahead close.",
   metricsHeading: "Run arrival",
-  metricsEyebrow: "measured",
   metricsIntro:
     "When each forecast run went live on this site, read from the publish workflows' own records: the moment the live pointer was written, and how long after the model's cycle time that was.",
   metricsNotSla: "These are measurements, not a service level: this platform makes no availability commitment.",

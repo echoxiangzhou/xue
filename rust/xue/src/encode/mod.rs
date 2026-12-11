@@ -1,8 +1,9 @@
-//! An experimental native encoder for the Xue v1 bundle format.
+//! The native encoder for Xue's Zarr stores and `.xue` bundles.
 //!
-//! The production encoder is Python (`xue/` at the repository root),
-//! orchestrating GDAL and zstd as CLI subprocesses. This module is the
-//! same pipeline in Rust with the external tools linked in process instead:
+//! The reference encoder is Python (`xuebuild/` at the repository root),
+//! driving GDAL as CLI subprocesses. Scheduled builds convert through this
+//! module, the same pipeline in Rust with the external tools linked in
+//! process, held to the reference by byte-identical output:
 //!
 //! * **GDAL** through `gdal-sys` (georust) replaces `gdalinfo -json` and
 //!   `gdal_translate -of ENVI` — a production GFS run wrote and re-read
@@ -38,10 +39,10 @@ macro_rules! log {
 
 // Only what something outside this crate actually links against is public:
 // `xue-py` imports columns, convert, gdalio, grid, poster, quantize, registry and
-// temporal, and the xue-encode binary — a separate crate against the lib, not
-// part of it — adds errors. The rest is pipeline interior, crate-private so
-// it stays free to move; what used to be tested through `tests/encoder.rs`
-// is tested from inside those modules instead.
+// temporal, and errors carries the type their public functions return. The
+// rest is pipeline interior, crate-private so it stays free to move; what
+// used to be tested through `tests/encoder.rs` is tested from inside those
+// modules instead.
 pub(crate) mod binformat;
 pub mod columns;
 pub mod convert;

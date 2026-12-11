@@ -19,11 +19,13 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 
+from tests import jsonschemas
 from tests._support import FIXTURES, TempRoot
 from xuebuild import stac, stacindex
 from xuebuild.airport import schema as airport_schema
 from xuebuild.alerts import schema as alerts_schema
 from xuebuild.aq import schema as aq_schema
+from xuebuild.errors import XueError
 from xuebuild.fire import schema as fire_schema
 from xuebuild.manifest import build_bin_manifest
 from xuebuild.nexrad import schema as nexrad_schema
@@ -194,6 +196,8 @@ class RunItemTests(unittest.TestCase):
         self.assertEqual(self.item["collection"], "gfs")
         self.assertEqual(self.item["stac_version"], stac.STAC_VERSION)
         properties = self.item["properties"]
+        # The pointer's run id, so no reader parses the Item id for it.
+        self.assertEqual(properties["xue:run"], "2026081406")
         self.assertEqual(properties["forecast:reference_datetime"], "2026-08-14T06:00:00Z")
         self.assertEqual(properties["forecast:horizon"], "PT240H")
         self.assertIs(properties["forecast:perturbed"], False)
@@ -335,6 +339,71 @@ class RunItemTests(unittest.TestCase):
         self.assertEqual(assets["wind10m"]["file:checksum"], stac.CRC32_MULTIHASH_PREFIX + "0badf00d")
         self.assertNotIn("wind10m-xue", assets)
 
+    def test_assets_carry_what_the_shell_reads(self) -> None:
+        assets = self.item["assets"]
+        self.assertEqual(self.item["properties"]["xue:bundles"], ["tmp2m", "prate", "wind10m", "mystery"])
+        self.assertEqual(assets["tmp2m-half"]["xue:bandwidth"], 7_510_029)
+        self.assertEqual(assets["prate-half"]["xue:bandwidth"], 7_510_029)
+        self.assertNotIn("xue:bandwidth", assets["tmp2m"])
+        # The poster's metadata, parsed, equal to what `metadataJson` parses to.
+        self.assertEqual(
+            assets["tmp2m-poster"]["xue:metadata"], json.loads(self.manifest["bundles"][0]["poster"]["metadataJson"])
+        )
+        # Every asset of a bundle names it, whatever its kind and path.
+        for key, asset in assets.items():
+            with self.subTest(asset=key):
+                expected = None if key in ("manifest", "columns") else key.split("-")[0].split("@")[0]
+                self.assertEqual(asset.get("xue:bundle"), expected)
+        unnamed = json.loads(json.dumps(self.item))
+        del unnamed["assets"]["prate-xue"]["xue:bundle"]
+        with self.assertRaisesRegex(stac.StacError, "names no bundle"):
+            stac.validate_item(unnamed)
+        # No entry here has a `grid`, so no full-tier asset states one.
+        self.assertNotIn("xue:bundleGrid", assets["tmp2m"])
+        self.assertNotIn("xue:grid", assets["tmp2m"])
+
+    def test_a_poster_carries_any_metadata_version_a_manifest_may(self) -> None:
+        # A manifest's poster may hold metadata v1 or v2, which readers read
+        # forever, so the Item rebuilt from it may too.
+        item = json.loads((FIXTURES / "stac" / "gfs.item.json").read_text(encoding="utf-8"))
+        poster = item["assets"]["tmp2m-poster"]
+        for version in (1, 2):
+            with self.subTest(version=version):
+                poster["xue:metadata"] = {"schemaVersion": version}
+                stac.validate_item(item)
+                jsonschemas.check("stac-item", item)
+        poster["xue:metadata"] = {"schemaVersion": 9}
+        self.assertTrue(jsonschemas.errors("stac-item", item))
+
+    def test_every_full_tier_asset_states_its_bundle_s_grid(self) -> None:
+        grid = {**LAMBERT_GRID}
+        entry = {**_store_entry("tmp2m"), "path": "tmp2m.xue", "byteLength": 20, "crc32": "0badf00d", "grid": grid}
+        item = stac.run_item(
+            _manifest([entry], model="hrrr", hours=18),
+            "0badf00d",
+            source=source_spec("hrrr"),
+            manifest_relative_path="hrrr.2026110500/manifest.json",
+        )
+        assets = item["assets"]
+        self.assertEqual(assets["tmp2m"]["xue:bundleGrid"], grid)
+        self.assertEqual(assets["tmp2m-xue"]["xue:bundleGrid"], grid)
+        self.assertNotIn("xue:grid", assets["tmp2m"], "xue:grid is a reduced tier's size")
+        self.assertEqual(assets["tmp2m-half"]["xue:grid"], {"width": 720, "height": 361})
+        self.assertNotIn("xue:bundleGrid", assets["tmp2m-half"])
+        misplaced = json.loads(json.dumps(item))
+        misplaced["assets"]["tmp2m-half"]["xue:bundleGrid"] = grid
+        with self.assertRaisesRegex(stac.StacError, "bundleGrid"):
+            stac.validate_item(misplaced)
+
+    def test_a_reduced_tier_without_bandwidth_is_refused(self) -> None:
+        item = json.loads(json.dumps(self.item))
+        del item["assets"]["tmp2m-half"]["xue:bandwidth"]
+        with self.assertRaisesRegex(stac.StacError, "bandwidth"):
+            stac.validate_item(item)
+        item["assets"]["tmp2m"]["xue:bandwidth"] = 1
+        with self.assertRaisesRegex(stac.StacError, "bandwidth"):
+            stac.validate_item(item)
+
     def test_variables_are_the_arrays(self) -> None:
         variables = self.item["properties"]["cube:variables"]
         self.assertEqual(variables["tmp2m"]["unit"], "°C")
@@ -381,6 +450,8 @@ class RunItemTests(unittest.TestCase):
         self.assertNotIn(stac.FORECAST_EXTENSION, item["stac_extensions"])
         self.assertNotIn("forecast:reference_datetime", item["properties"])
         self.assertIs(item["properties"]["xue:observation"], True)
+        # A round's run is its run directory's, as the pointer has it.
+        self.assertEqual(item["properties"]["xue:run"], "2026081406")
         self.assertEqual(item["properties"]["cube:dimensions"]["time"]["step"], "PT2M")
         self.assertEqual(item["properties"]["end_datetime"], "2026-08-14T09:52:00Z")
 
@@ -452,6 +523,122 @@ class RunItemTests(unittest.TestCase):
                 stac.run_item(
                     manifest, "dbf3a790", source=self.source, manifest_relative_path="gfs.2026081406/manifest.json"
                 )
+
+
+def _gfs_collection(run: str = "2026081406") -> dict:
+    """The GFS Collection `source_collection` writes for `run` going live."""
+    source = source_spec("gfs")
+    item = stac.run_item(
+        _gfs_manifest(), "dbf3a790", source=source, manifest_relative_path="gfs.2026081406/manifest.json"
+    )
+    collection = stac.source_collection(source, item, "gfs.2026081406/item.json")
+    return json.loads(json.dumps(collection).replace("2026081406", run))
+
+
+class CollectionRunsTests(unittest.TestCase):
+    """`xue:runs`: the runs the bucket keeps beside the live one, carried from
+    the Collection on the bucket into the one going up (docs/stac.md)."""
+
+    def test_a_collection_without_the_field_lists_its_live_run(self) -> None:
+        self.assertEqual(stac.collection_runs(_gfs_collection()), ["gfs.2026081406"])
+
+    def test_a_rolling_round_lists_nothing(self) -> None:
+        source = source_spec("gfs")
+        item = stac.run_item(
+            _gfs_manifest(), "dbf3a790", source=source, manifest_relative_path="gfs.2026081406/manifest.json"
+        )
+        round_collection = stac.source_collection(source, item, None)
+        self.assertEqual(stac.collection_runs(round_collection), [])
+        self.assertIs(stac.retain_runs(round_collection, _gfs_collection(), keep=2), round_collection)
+
+    def test_a_new_run_goes_in_front_and_the_list_is_cut_to_keep(self) -> None:
+        first = stac.retain_runs(_gfs_collection("2026120600"), None, keep=2)
+        self.assertEqual(first["xue:runs"], ["gfs.2026120600"])
+        second = stac.retain_runs(_gfs_collection("2026120606"), first, keep=2)
+        self.assertEqual(second["xue:runs"], ["gfs.2026120606", "gfs.2026120600"])
+        third = stac.retain_runs(_gfs_collection("2026120612"), second, keep=2)
+        self.assertEqual(third["xue:runs"], ["gfs.2026120612", "gfs.2026120606"])
+        wider = stac.retain_runs(_gfs_collection("2026120618"), third, keep=3)
+        self.assertEqual(wider["xue:runs"], ["gfs.2026120618", "gfs.2026120612", "gfs.2026120606"])
+
+    def test_an_earlier_run_is_linked_to_its_own_item_with_its_title(self) -> None:
+        previous = _gfs_collection("2026120600")
+        live_title = next(link["title"] for link in previous["links"] if link["href"] == "item.json")
+        retained = stac.retain_runs(_gfs_collection("2026120606"), previous, keep=2)
+        items = [link for link in retained["links"] if link["rel"] == "item"]
+        self.assertEqual([link["href"] for link in items], ["item.json", "../gfs.2026120600/item.json"])
+        self.assertEqual(items[1]["title"], live_title)
+        self.assertEqual(items[1]["type"], "application/geo+json")
+        # The title travels on as the run ages through the list.
+        older = stac.retain_runs(_gfs_collection("2026120612"), retained, keep=3)
+        titles = {link["href"]: link.get("title") for link in older["links"] if link["rel"] == "item"}
+        self.assertEqual(titles["../gfs.2026120600/item.json"], live_title)
+        # The live run's own copy stays the alternate, and nothing else moves.
+        self.assertEqual(
+            [link["href"] for link in older["links"] if link["rel"] == "alternate"], ["../gfs.2026120612/item.json"]
+        )
+        self.assertEqual(older["extent"], _gfs_collection("2026120612")["extent"])
+
+    def test_publishing_the_live_run_again_keeps_the_list(self) -> None:
+        listed = stac.retain_runs(
+            _gfs_collection("2026120606"), stac.retain_runs(_gfs_collection("2026120600"), None, keep=2), keep=2
+        )
+        for keep in (1, 2, 5):
+            with self.subTest(keep=keep):
+                again = stac.retain_runs(_gfs_collection("2026120606"), listed, keep=keep)
+                self.assertEqual(again["xue:runs"], ["gfs.2026120606", "gfs.2026120600"])
+
+    def test_a_rollback_puts_the_older_run_in_front(self) -> None:
+        listed = stac.retain_runs(
+            _gfs_collection("2026120606"), stac.retain_runs(_gfs_collection("2026120600"), None, keep=2), keep=2
+        )
+        back = stac.retain_runs(_gfs_collection("2026120600"), listed, keep=2)
+        self.assertEqual(back["xue:runs"], ["gfs.2026120600", "gfs.2026120606"])
+
+    def test_a_retry_leaves_a_retained_collection_as_it_is(self) -> None:
+        retained = stac.retain_runs(_gfs_collection("2026120606"), _gfs_collection("2026120600"), keep=2)
+        self.assertEqual(stac.retain_runs(retained, _gfs_collection("2026120612"), keep=2), retained)
+
+    def test_keep_must_be_positive_and_the_field_well_formed(self) -> None:
+        with self.assertRaisesRegex(stac.StacError, "keep"):
+            stac.retain_runs(_gfs_collection(), None, keep=0)
+        live = "gfs.2026081406"
+        for bad in (
+            [],
+            [""],
+            live,
+            [1],
+            [live, "../../etc"],
+            [live, "gfs.2026081406/item.json"],
+            [live, live],
+            ["gfs.2026081400", live],
+        ):
+            with self.subTest(runs=bad), self.assertRaisesRegex(XueError, "xue:runs"):
+                stac.collection_runs({**_gfs_collection(), "xue:runs": bad})
+
+    def test_the_command_rewrites_the_local_collection_and_prints_the_runs(self) -> None:
+        from xuebuild import cli
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            local, previous = root / "collection.json", root / "previous.json"
+            local.write_text(json.dumps(_gfs_collection("2026120606")))
+            previous.write_text("")
+            self.assertEqual(
+                cli.main(["collection-runs", "--collection", str(local), "--previous", str(previous), "--keep", "2"]),
+                0,
+            )
+            self.assertEqual(json.loads(local.read_text())["xue:runs"], ["gfs.2026120606"])
+            previous.write_text(local.read_text())
+            local.write_text(json.dumps(_gfs_collection("2026120612")))
+            cli.main(["collection-runs", "--collection", str(local), "--previous", str(previous), "--keep", "2"])
+            self.assertEqual(json.loads(local.read_text())["xue:runs"], ["gfs.2026120612", "gfs.2026120606"])
+            self.assertEqual(cli.main(["collection-runs", "--collection", str(local), "--keep", "2"]), 2)
+            previous.write_text("not json")
+            self.assertEqual(
+                cli.main(["collection-runs", "--collection", str(local), "--previous", str(previous), "--keep", "2"]),
+                2,
+            )
 
 
 class CollectionAndCatalogTests(unittest.TestCase):
@@ -554,10 +741,14 @@ class CollectionAndCatalogTests(unittest.TestCase):
         children = [link["href"] for link in catalog["links"] if link["rel"] == "child"]
         self.assertEqual(
             children,
-            [f"{source.id}/collection.json" for source in SOURCES.values() if source.live]
+            [f"{source.id}/collection.json" for source in SOURCES.values() if stac.catalogued(source)]
             + [f"{product}/collection.json" for product in stac.CATALOGUED_POINT_PRODUCTS]
             + ["showcase/collection.json"],
         )
+        # A paused source keeps its feed in the registry but leaves the catalog.
+        self.assertTrue(source_spec("ifshres").live)
+        self.assertNotIn("ifshres/collection.json", children)
+        self.assertIn("ecmwf/collection.json", children)
         self.assertEqual(stac.root_catalog(), catalog, "a pure function of the registry")
 
     def test_every_source_has_catalog_prose(self) -> None:
@@ -576,32 +767,49 @@ class CollectionAndCatalogTests(unittest.TestCase):
                     )
 
 
+def _case_row(**overrides: object) -> dict:
+    """A ``showcase.json`` row of an MRMS case, as ``showcase.py`` writes one."""
+    entry = {
+        "id": "ida-2021",
+        "title": {"en": "Hurricane Ida on radar", "zh": "艾达"},
+        "summary": {"en": "Landfall.", "zh": "登陆。"},
+        "modelId": "mrms",
+        "model": source_spec("mrms").manifest_model,
+        "product": source_spec("mrms").product,
+        "run": "2021082912",
+        "runTime": "2021-08-29T12:00:00Z",
+        "forecastHours": 12,
+        "bbox": [-95.0, 27.0, -85.0, 33.0],
+        "dataBbox": [-95.01, 26.99, -84.99, 33.01],
+        "grid": {"width": 501, "height": 301},
+        "variables": ["cref"],
+        "defaultVariable": "cref",
+        "manifestPath": "showcase/ida-2021/manifest.json",
+        "manifestCrc32": "0badf00d",
+        "byteLength": 1,
+        "eventTime": "2021-08-29T16:55:00Z",
+        "tags": ["hurricane", "radar"],
+        "credit": "NOAA MRMS",
+    }
+    entry.update(overrides)
+    return entry
+
+
+def _case_manifest(*bundles: dict) -> dict:
+    source = source_spec("mrms")
+    return build_bin_manifest(
+        datetime(2021, 8, 29, 12, tzinfo=UTC),
+        bundles=list(bundles) or [_container_entry("cref")],
+        expected_hours=12,
+        model=source.manifest_model,
+        product=source.product,
+        require_core_variables=False,
+    )
+
+
 class CaseItemTests(unittest.TestCase):
     def _entry(self, **overrides: object) -> dict:
-        entry = {
-            "id": "ida-2021",
-            "title": {"en": "Hurricane Ida on radar", "zh": "艾达"},
-            "summary": {"en": "Landfall.", "zh": "登陆。"},
-            "modelId": "mrms",
-            "model": source_spec("mrms").manifest_model,
-            "product": source_spec("mrms").product,
-            "run": "2021082912",
-            "runTime": "2021-08-29T12:00:00Z",
-            "forecastHours": 12,
-            "bbox": [-95.0, 27.0, -85.0, 33.0],
-            "dataBbox": [-95.01, 26.99, -84.99, 33.01],
-            "grid": {"width": 501, "height": 301},
-            "variables": ["cref"],
-            "defaultVariable": "cref",
-            "manifestPath": "showcase/ida-2021/manifest.json",
-            "manifestCrc32": "0badf00d",
-            "byteLength": 1,
-            "eventTime": "2021-08-29T16:55:00Z",
-            "tags": ["hurricane", "radar"],
-            "credit": "NOAA MRMS",
-        }
-        entry.update(overrides)
-        return entry
+        return _case_row(**overrides)
 
     def test_the_case_is_an_item_of_the_showcase(self) -> None:
         source = source_spec("mrms")
@@ -645,6 +853,62 @@ class CaseItemTests(unittest.TestCase):
         self.assertNotIn("forecast:reference_datetime", properties)
         self.assertEqual(item["links"][0]["href"], "../../catalog.json")
         self.assertEqual(item["assets"]["cref"]["href"], "cref.zarr")
+
+    def test_the_row_s_display_fields_are_carried_verbatim(self) -> None:
+        source = source_spec("mrms")
+        manifest = build_bin_manifest(
+            datetime(2021, 8, 29, 12, tzinfo=UTC),
+            bundles=[_container_entry("cref")],
+            expected_hours=12,
+            model=source.manifest_model,
+            product=source.product,
+            require_core_variables=False,
+        )
+        blocks = {
+            "timeZone": "America/Chicago",
+            "timeline": "daily",
+            "view": {"center": [-90.0, 29.5], "zoom": 6.5, "pitch": 40, "terrain": False},
+            "markers": [
+                {
+                    "id": "port-fourchon",
+                    "kind": "place",
+                    "lon": -90.2,
+                    "lat": 29.1,
+                    "label": {"en": "Port Fourchon"},
+                    "note": {"en": "Landfall."},
+                    "sources": [{"title": "NHC", "url": "https://www.nhc.noaa.gov/"}],
+                }
+            ],
+            "captions": [{"from": "2021-08-29T12:00:00Z", "to": "2021-08-29T18:00:00Z", "text": {"en": "Eye"}}],
+            "parts": [{"case": "ida-2021", "label": {"en": "Radar"}}],
+            "wind": {"case": "ida-2021-wind"},
+            "imagery": {"layer": "viirs", "days": {}},
+            "radar": {
+                "window": "radar/index.json",
+                "defaultSite": "LIX",
+                "defaultProduct": "n0b",
+                "byteLength": 9,
+                "crc32": "0badf00d",
+            },
+            "fire": {"window": "fire/index.json", "byteLength": 9, "crc32": "0badf00d"},
+            "river": {"index": "river/index.json", "byteLength": 9, "crc32": "0badf00d"},
+            "context": {"file": "context/context.geojson", "credit": "OSM", "byteLength": 9, "crc32": "0badf00d"},
+        }
+        entry = self._entry(**blocks)
+        properties = stac.case_item(entry, manifest, "0badf00d")["properties"]
+        for field in ("run", "dataBbox", "variables", "byteLength", *blocks):
+            with self.subTest(field=field):
+                self.assertEqual(properties[f"xue:{field}"], entry[field])
+        # The row's other fields, under the names the Item already had.
+        self.assertEqual(properties["xue:source"], entry["modelId"])
+        self.assertEqual(properties["xue:case"], entry["id"])
+        self.assertEqual(properties["xue:bbox"], entry["bbox"])
+        self.assertEqual(properties["xue:grid"], entry["grid"])
+        self.assertEqual(sorted(stac.CASE_ROW_FIELDS), sorted(["run", "dataBbox", "variables", "byteLength", *blocks]))
+        # A row without a block carries no field for it.
+        bare = stac.case_item(self._entry(), manifest, "0badf00d")["properties"]
+        self.assertNotIn("xue:view", bare)
+        self.assertNotIn("xue:markers", bare)
 
     def test_a_window_across_the_antimeridian_is_two_polygons(self) -> None:
         source = source_spec("mrms")
@@ -693,6 +957,227 @@ class WritingTests(TempRoot, unittest.TestCase):
         part.write_text(json.dumps(_gfs_manifest()), encoding="utf-8")
         with self.assertRaises(stac.StacError):
             stac.write_run_documents(self.root, source=source_spec("gfs"), manifest_path=part)
+
+
+class ShowcaseItemCollectionTests(TempRoot, unittest.TestCase):
+    root_prefix = "xue-stac-showcase-"
+
+    def _write_case(self, case_id: str, manifest: dict) -> dict:
+        path = self.root / "showcase" / case_id / "manifest.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        return _case_row(id=case_id, manifestPath=f"showcase/{case_id}/manifest.json")
+
+    def test_items_json_holds_every_case_item_relocated(self) -> None:
+        rows = [
+            self._write_case("ida-2021", _case_manifest(_store_entry("cref"))),
+            self._write_case("ida-2021-early", _case_manifest()),
+        ]
+        written = stac.write_showcase_documents(self.root, {"schemaVersion": 1, "cases": rows})
+        path = Path(written["itemCollection"])
+        self.assertEqual(path, self.root / "showcase" / "items.json")
+        collection = json.loads(path.read_text(encoding="utf-8"))
+        stac.validate_item_collection(collection)
+        self.assertEqual(collection["type"], "FeatureCollection")
+        self.assertEqual(
+            {link["rel"]: link["href"] for link in collection["links"]},
+            {"root": "../catalog.json", "parent": "collection.json"},
+        )
+        # showcase.json's order.
+        self.assertEqual([item["id"] for item in collection["features"]], ["ida-2021", "ida-2021-early"])
+
+        def resolve(base: Path, href: str) -> Path:
+            return (base / href.split("?")[0]).resolve()
+
+        showcase = self.root / "showcase"
+        for feature, item_path in zip(collection["features"], written["items"], strict=True):
+            own = json.loads(Path(item_path).read_text(encoding="utf-8"))
+            self.assertEqual(feature["properties"], own["properties"])
+            self.assertEqual(list(feature["assets"]), list(own["assets"]))
+            # Every href, rebased, names the object the case's own Item names.
+            pairs = [
+                *zip(feature["assets"].values(), own["assets"].values(), strict=True),
+                *zip(feature["links"], own["links"], strict=True),
+            ]
+            for new, old in pairs:
+                self.assertEqual(resolve(showcase, new["href"]), resolve(Path(item_path).parent, old["href"]))
+        self.assertEqual(collection["features"][0]["assets"]["cref"]["href"], "ida-2021/cref.zarr")
+        # The Collection names it.
+        showcase_collection = json.loads(Path(written["collection"]).read_text(encoding="utf-8"))
+        self.assertIn(
+            {
+                "rel": "items",
+                "href": "items.json",
+                "type": "application/geo+json",
+                "title": "Every case Item, in showcase.json's order",
+            },
+            showcase_collection["links"],
+        )
+
+    def test_a_source_the_registry_does_not_hold_is_described_by_the_caller(self) -> None:
+        rows = [
+            self._write_case("flood-2024", _case_manifest()),
+            self._write_case("ida-2021", _case_manifest()),
+        ]
+        rows[0]["modelId"] = "outside"
+        outside = {"id": "outside", "observation": False, "license": "CC-BY-4.0"}
+        written = stac.write_showcase_documents(
+            self.root, {"schemaVersion": 1, "cases": rows}, sources={"outside": outside}, root=False
+        )
+        foreign, registered = (json.loads(Path(path).read_text(encoding="utf-8")) for path in written["items"])
+        self.assertEqual(foreign["properties"]["xue:source"], "outside")
+        self.assertEqual(foreign["properties"]["license"], "CC-BY-4.0")
+        self.assertIn("forecast:reference_datetime", foreign["properties"])
+        # The registered source still takes the registry's.
+        self.assertEqual(registered["properties"]["xue:source"], "mrms")
+        self.assertEqual(registered["properties"]["license"], stac._source_prose(source_spec("mrms"))["license"])
+        # root=False writes neither the root catalog nor its landing page.
+        self.assertNotIn("catalog", written)
+        self.assertFalse((self.root / "catalog.json").exists())
+        self.assertFalse((self.root / "index.html").exists())
+
+    def test_the_root_catalog_is_written_by_default(self) -> None:
+        rows = [self._write_case("ida-2021", _case_manifest())]
+        written = stac.write_showcase_documents(self.root, {"schemaVersion": 1, "cases": rows})
+        self.assertEqual(Path(written["catalog"]), self.root / "catalog.json")
+        self.assertTrue((self.root / "catalog.json").exists())
+
+    def test_an_unregistered_source_without_a_description_is_refused(self) -> None:
+        rows = [self._write_case("flood-2024", _case_manifest())]
+        rows[0]["modelId"] = "outside"
+        with self.assertRaisesRegex(XueError, "unsupported model: outside"):
+            stac.write_showcase_documents(self.root, {"schemaVersion": 1, "cases": rows}, root=False)
+
+    def test_a_malformed_source_description_is_refused(self) -> None:
+        rows = [self._write_case("flood-2024", _case_manifest())]
+        rows[0]["modelId"] = "outside"
+        good = {"id": "outside", "observation": False, "license": "CC-BY-4.0"}
+        for given, reason in (
+            ({**good, "id": "other"}, "under the id"),
+            ({**good, "observation": "no"}, "not a boolean"),
+            ({**good, "license": ""}, "not an SPDX id"),
+            ({**good, "license": "CC BY 4.0"}, "not an SPDX id"),
+            ({**good, "license": 4}, "not an SPDX id"),
+            ({"id": "outside", "observation": False}, "must be given as"),
+        ):
+            with self.subTest(given=given), self.assertRaisesRegex(stac.StacError, reason):
+                stac.write_showcase_documents(
+                    self.root, {"schemaVersion": 1, "cases": rows}, sources={"outside": given}, root=False
+                )
+
+    def test_a_registered_source_cannot_be_described_again(self) -> None:
+        rows = [self._write_case("ida-2021", _case_manifest())]
+        given = {"mrms": {"id": "mrms", "observation": True, "license": "CC0-1.0"}}
+        with self.assertRaisesRegex(stac.StacError, "registered"):
+            stac.write_showcase_documents(self.root, {"schemaVersion": 1, "cases": rows}, sources=given)
+        with self.assertRaisesRegex(stac.StacError, "registered"):
+            stac.case_item(_case_row(), _case_manifest(), "0badf00d", source=stac.CaseSource("mrms", True, "CC0-1.0"))
+
+    def test_every_description_is_checked_whether_a_case_names_it_or_not(self) -> None:
+        rows = [self._write_case("ida-2021", _case_manifest())]
+        for sources, reason in (
+            ({"mrms": {"id": "mrms", "observation": True, "license": "CC0-1.0"}}, "registered"),
+            ({"outsdie": {"id": "outside", "observation": False, "license": "CC-BY-4.0"}}, "under the id"),
+            ({"outside": {"id": "outside", "observation": False}}, "must be given as"),
+        ):
+            with self.subTest(sources=sources), self.assertRaisesRegex(stac.StacError, reason):
+                stac.write_showcase_documents(self.root, {"schemaVersion": 1, "cases": rows}, sources=sources)
+
+    def test_a_license_is_stored_stripped(self) -> None:
+        rows = [self._write_case("flood-2024", _case_manifest())]
+        rows[0]["modelId"] = "outside"
+        given = {"outside": {"id": "outside", "observation": False, "license": " CC-BY-4.0 "}}
+        written = stac.write_showcase_documents(
+            self.root, {"schemaVersion": 1, "cases": rows}, sources=given, root=False
+        )
+        item = json.loads(Path(written["items"][0]).read_text(encoding="utf-8"))
+        self.assertEqual(item["properties"]["license"], "CC-BY-4.0")
+
+    _SITE = {
+        "catalog": {"id": "elsewhere", "title": "Elsewhere", "description": "Another publisher's catalog."},
+        "collection": {
+            "title": "Elsewhere cases",
+            "description": "Cases published elsewhere.",
+            "providers": [
+                {"name": "Elsewhere", "roles": ["producer", "host"], "url": "https://example.org/"},
+                {"name": "Xue", "roles": ["processor"], "url": "https://github.com/ringsaturn/xue"},
+            ],
+        },
+    }
+
+    def test_a_site_names_its_collection_and_writes_its_own_root(self) -> None:
+        rows = [self._write_case("flood-2024", _case_manifest())]
+        rows[0]["modelId"] = "outside"
+        written = stac.write_showcase_documents(
+            self.root,
+            {"schemaVersion": 1, "cases": rows},
+            sources={"outside": {"id": "outside", "observation": False, "license": "CC-BY-4.0"}},
+            site=self._SITE,
+        )
+        collection = json.loads(Path(written["collection"]).read_text(encoding="utf-8"))
+        self.assertEqual(collection["title"], "Elsewhere cases")
+        self.assertEqual(collection["description"], "Cases published elsewhere.")
+        self.assertEqual(collection["providers"], self._SITE["collection"]["providers"])
+        catalog = json.loads((self.root / "catalog.json").read_text(encoding="utf-8"))
+        self.assertEqual(Path(written["catalog"]), self.root / "catalog.json")
+        self.assertEqual((catalog["id"], catalog["title"]), ("elsewhere", "Elsewhere"))
+        self.assertEqual(
+            [(link["rel"], link["href"]) for link in catalog["links"]],
+            [("root", "./catalog.json"), ("child", "showcase/collection.json")],
+        )
+        # The registry's landing page is not the site's.
+        self.assertNotIn("index", written)
+        self.assertFalse((self.root / "index.html").exists())
+        # Every root link of the showcase now reaches a document.
+        item = json.loads(Path(written["items"][0]).read_text(encoding="utf-8"))
+        items = json.loads(Path(written["itemCollection"]).read_text(encoding="utf-8"))
+        for base, links in (
+            (Path(written["items"][0]).parent, item["links"]),
+            (Path(written["collection"]).parent, collection["links"]),
+            (Path(written["itemCollection"]).parent, items["links"]),
+        ):
+            for link in links:
+                if link["rel"] in ("root", "parent", "collection"):
+                    self.assertTrue((base / link["href"]).resolve().is_file(), link)
+
+    def test_a_site_without_root_writes_no_catalog(self) -> None:
+        rows = [self._write_case("ida-2021", _case_manifest())]
+        written = stac.write_showcase_documents(
+            self.root, {"schemaVersion": 1, "cases": rows}, site=self._SITE, root=False
+        )
+        self.assertNotIn("catalog", written)
+        self.assertFalse((self.root / "catalog.json").exists())
+        collection = json.loads(Path(written["collection"]).read_text(encoding="utf-8"))
+        self.assertEqual(collection["title"], "Elsewhere cases")
+
+    def test_this_catalogs_showcase_keeps_its_identity(self) -> None:
+        rows = [self._write_case("ida-2021", _case_manifest())]
+        written = stac.write_showcase_documents(self.root, {"schemaVersion": 1, "cases": rows})
+        collection = json.loads(Path(written["collection"]).read_text(encoding="utf-8"))
+        self.assertEqual(collection["title"], "Xue showcase cases")
+        self.assertEqual([provider["name"] for provider in collection["providers"]], ["Xue"])
+
+    def test_a_malformed_site_is_refused(self) -> None:
+        rows = [self._write_case("ida-2021", _case_manifest())]
+        site = self._SITE
+        collection = site["collection"]
+        for given, reason in (
+            ({"catalog": site["catalog"]}, "given as {catalog, collection}"),
+            ({**site, "catalog": {**site["catalog"], "id": "xue"}}, "this catalog's id"),
+            ({**site, "catalog": {"id": "elsewhere", "title": "Elsewhere"}}, "id, title, description"),
+            ({**site, "catalog": {**site["catalog"], "title": " "}}, "non-empty string"),
+            ({**site, "collection": {**collection, "providers": []}}, "at least one provider"),
+            ({**site, "collection": {**collection, "providers": [{"name": "A", "roles": ["owner"]}]}}, "roles"),
+            ({**site, "collection": {**collection, "providers": [{"name": "A", "url": "example.org"}]}}, "absolute"),
+            ({**site, "collection": {**collection, "providers": [{"name": "A", "email": "a"}]}}, "a provider is"),
+        ):
+            with self.subTest(given=given), self.assertRaisesRegex(stac.StacError, re.escape(reason)):
+                stac.write_showcase_documents(self.root, {"schemaVersion": 1, "cases": rows}, site=given)
+
+    def test_a_repeated_case_is_refused(self) -> None:
+        item = stac.case_item(_case_row(), _case_manifest(), "0badf00d")
+        with self.assertRaisesRegex(stac.StacError, "repeat"):
+            stac.showcase_item_collection([("ida-2021/item.json", item), ("ida-2021/item.json", item)])
 
 
 class LandingPageTests(unittest.TestCase):
@@ -1220,6 +1705,233 @@ class PointProductWritingTests(TempRoot, unittest.TestCase):
     def test_an_unknown_product_is_refused(self) -> None:
         with self.assertRaises(stac.StacError):
             stac.write_point_product_documents(self.root, product="soundings", index_path=self.index_path)
+
+
+_TIERS = ("half", "quarter", "eighth")
+
+
+def _manifest_from_item(item: dict) -> dict:
+    """The manifest a reader rebuilds from an Item beside it alone, by the
+    rule of docs/stac.md, "Rebuilding the manifest from the Item": what the
+    shell's reader of an Item does, in Python, so the writer is held to the
+    rule the reader follows."""
+    properties, assets = item["properties"], item["assets"]
+    manifest_asset = assets["manifest"]
+    assert manifest_asset["href"].endswith(f"?v={manifest_asset['xue:crc32']}"), "the ?v= is the manifest's crc32"
+
+    def as_store(asset: dict) -> dict:
+        return {"path": asset["href"], "byteLength": asset["file:size"], "crc32": asset["xue:crc32"]}
+
+    def zarr_of(stores: list[dict]) -> dict | None:
+        if not stores:
+            return None
+        if "xue:segment" in stores[0]:
+            # By the field, which sorts chronologically, not by key order.
+            segments = [as_store(asset) for asset in sorted(stores, key=lambda asset: asset["xue:segment"])]
+            return {"byteLength": sum(segment["byteLength"] for segment in segments), "segments": segments}
+        (store,) = stores
+        return as_store(store)
+
+    def deliveries(entry: dict, tier_assets: list[dict]) -> None:
+        containers = [asset for asset in tier_assets if asset["xue:kind"] == "container"]
+        if containers:
+            (container,) = containers
+            entry.update(path=container["href"], byteLength=container["file:size"], crc32=container["xue:crc32"])
+        store = zarr_of([asset for asset in tier_assets if asset["xue:kind"] == "store"])
+        if store is not None:
+            entry["zarr"] = store
+
+    bundles = []
+    for bundle_id in properties["xue:bundles"]:
+        # By the field alone: the key grammar is informative.
+        own = [asset for asset in assets.values() if asset.get("xue:bundle") == bundle_id]
+        data = [asset for asset in own if asset.get("xue:kind") in ("store", "container")]
+        entry: dict = {"variable": bundle_id}
+        full = [asset for asset in data if asset["xue:tier"] == "full" and not asset.get("xue:series")]
+        grids = [asset["xue:bundleGrid"] for asset in full if "xue:bundleGrid" in asset]
+        if grids:
+            entry["grid"] = grids[0]
+        deliveries(entry, full)
+        variants = []
+        for tier in _TIERS:
+            tier_assets = [asset for asset in data if asset["xue:tier"] == tier]
+            if not tier_assets:
+                continue
+            first = tier_assets[0]
+            variant = {
+                "width": first["xue:grid"]["width"],
+                "height": first["xue:grid"]["height"],
+                "bandwidth": first["xue:bandwidth"],
+            }
+            deliveries(variant, tier_assets)
+            variants.append(variant)
+        if variants:
+            entry["variants"] = variants
+        poster = next((asset for asset in own if asset["xue:kind"] == "poster"), None)
+        if poster is not None:
+            entry["poster"] = {
+                "path": poster["href"],
+                "width": poster["xue:grid"]["width"],
+                "height": poster["xue:grid"]["height"],
+                "byteLength": poster["file:size"],
+                "crc32": poster["xue:crc32"],
+                "metadataJson": json.dumps(poster["xue:metadata"]),
+            }
+        series = next((asset for asset in data if asset.get("xue:series")), None)
+        if series is not None:
+            entry["series"] = as_store(series)
+        bundles.append(entry)
+    manifest = {
+        "schemaVersion": properties["xue:manifestSchemaVersion"],
+        "model": properties["xue:model"],
+        "product": properties["xue:product"],
+        "runTime": properties["xue:runTime"],
+        "forecastHours": properties["xue:forecastHours"],
+        "bundles": bundles,
+    }
+    if "columns" in assets:
+        manifest["columns"] = as_store(assets["columns"])
+    return manifest
+
+
+def _shell_view(manifest: dict) -> dict:
+    """What the shell reads of a manifest: every field but the retired video
+    block, with each poster's metadata parsed (its bytes are not a field)."""
+    view = json.loads(json.dumps(manifest))
+    for bundle in view["bundles"]:
+        bundle.pop("video", None)
+        if "poster" in bundle:
+            bundle["poster"]["metadataJson"] = json.loads(bundle["poster"]["metadataJson"])
+    return view
+
+
+def _segmented_manifest() -> dict:
+    def segments(name: str) -> dict:
+        stores = [
+            {"path": f"../../gfs.segments/{start}/{digest}/{name}", "byteLength": 7, "crc32": crc32}
+            for start, digest, crc32 in (
+                ("202608140600", "0a1b2c3d", "deadbeef"),
+                ("202608140700", "4e5f6a7b", "feedface"),
+                ("202608140800", "8c9d0e1f", "0badf00d"),
+            )
+        ]
+        return {"byteLength": 21, "segments": stores}
+
+    poster = _poster("cref", _metadata(grid=REGIONAL_POSTER_GRID, unit_seconds=120, count=90))
+    entry = {
+        "variable": "cref",
+        "zarr": segments("bundles.zarr"),
+        "variants": [{"width": 611, "height": 263, "bandwidth": 9, "zarr": segments("bundles.half.zarr")}],
+        "poster": poster,
+    }
+    return _manifest([entry], model="mrms", hours=3)
+
+
+class ManifestFromItemTests(unittest.TestCase):
+    """Every manifest field the shell reads comes back from the Item alone
+    (docs/stac.md, "Rebuilding the manifest from the Item"): bundle by
+    bundle, tier by tier, segment by segment, in order."""
+
+    def assertRoundTrips(self, manifest: dict, source: str, relative: str) -> dict:
+        item = stac.run_item(manifest, "0badf00d", source=source_spec(source), manifest_relative_path=relative)
+        self.assertEqual(_shell_view(_manifest_from_item(item)), _shell_view(manifest))
+        return item
+
+    def test_a_run_with_stores_containers_tiers_and_a_retired_video(self) -> None:
+        self.assertRoundTrips(_gfs_manifest(), "gfs", "gfs.2026081406/manifest.json")
+
+    def test_a_ladder_of_three_tiers(self) -> None:
+        rungs = [("half", 1500), ("quarter", 750), ("eighth", 375)]
+        entry = {
+            "variable": "ir104",
+            "zarr": {"path": "ir104.zarr", "byteLength": 170_000_000, "crc32": "760cef95"},
+            "variants": [
+                {
+                    "width": side,
+                    "height": side,
+                    "bandwidth": 1_000 * side,
+                    "path": f"ir104.{tier}.xue",
+                    "byteLength": side,
+                    "crc32": "0badf00d",
+                    **(
+                        {"zarr": {"path": f"ir104.{tier}.zarr", "byteLength": side, "crc32": "feedface"}}
+                        if side > 375
+                        else {}
+                    ),
+                }
+                for tier, side in rungs
+            ],
+        }
+        self.assertRoundTrips(
+            _manifest([entry], model="himawari", hours=6), "himawari", "himawari.2026091703/manifest.json"
+        )
+
+    def test_a_segmented_window(self) -> None:
+        item = self.assertRoundTrips(_segmented_manifest(), "mrms", "mrms.2026081406/0815/manifest.json")
+        segments = [asset["xue:segment"] for key, asset in item["assets"].items() if key.startswith("cref@")]
+        self.assertEqual(segments, sorted(segments), "segments are listed in ascending time order")
+        # A reader orders them by xue:segment, so the keys' order is moot.
+        shuffled = {**item, "assets": dict(reversed(list(item["assets"].items())))}
+        self.assertEqual(_shell_view(_manifest_from_item(shuffled)), _shell_view(_segmented_manifest()))
+
+    def test_a_manifest_href_off_its_crc32_is_refused(self) -> None:
+        item = stac.run_item(
+            _gfs_manifest(),
+            "dbf3a790",
+            source=source_spec("gfs"),
+            manifest_relative_path="gfs.2026081406/manifest.json",
+        )
+        item["assets"]["manifest"]["xue:crc32"] = "0badf00d"
+        with self.assertRaisesRegex(stac.StacError, r"\?v="):
+            stac.validate_item(item)
+
+    def test_a_projected_grid_and_a_column_store(self) -> None:
+        tmp2m = {**_store_entry("tmp2m"), "grid": LAMBERT_GRID}
+        prate = {**_container_entry("prate"), "grid": LAMBERT_GRID}
+        source = source_spec("hrrr")
+        manifest = build_bin_manifest(
+            datetime(2026, 11, 5, tzinfo=UTC),
+            bundles=[tmp2m, prate],
+            expected_hours=18,
+            model=source.manifest_model,
+            product=source.product,
+            require_core_variables=False,
+            columns={"path": "columns.zarr", "byteLength": 99, "crc32": "c0105eed"},
+        )
+        self.assertRoundTrips(manifest, "hrrr", "hrrr.2026110500/manifest.json")
+
+    def test_the_bundle_order_is_the_manifest_s(self) -> None:
+        manifest = _manifest([_container_entry(name) for name in ("wind10m", "prate", "tmp2m", "hgt500")])
+        item = self.assertRoundTrips(manifest, "gfs", "gfs.2026081406/manifest.json")
+        self.assertEqual(item["properties"]["xue:bundles"], ["wind10m", "prate", "tmp2m", "hgt500"])
+
+    def test_the_committed_fixtures_round_trip(self) -> None:
+        # The live Items reach into the run's directory; rebased back beside
+        # the manifest, they name what it names.
+        for name, run_dir in (("gfs", "gfs.2026081406"), ("himawari", "himawari.2026120220/2210")):
+            with self.subTest(name=name):
+                manifest = json.loads((FIXTURES / "stac" / f"{name}.manifest.json").read_text(encoding="utf-8"))
+                live = json.loads((FIXTURES / "stac" / f"{name}.item.json").read_text(encoding="utf-8"))
+                item = stac.relocate_item(live, from_dir=name, to_dir=run_dir)
+                self.assertEqual(_shell_view(_manifest_from_item(item)), _shell_view(manifest))
+        manifest = json.loads((FIXTURES / "stac" / "case.manifest.json").read_text(encoding="utf-8"))
+        item = json.loads((FIXTURES / "stac" / "case.item.json").read_text(encoding="utf-8"))
+        self.assertEqual(_shell_view(_manifest_from_item(item)), _shell_view(manifest))
+        row = json.loads((FIXTURES / "stac" / "case.row.json").read_text(encoding="utf-8"))
+        for field in stac.CASE_ROW_FIELDS:
+            if field in row:
+                self.assertEqual(item["properties"][f"xue:{field}"], row[field])
+
+    def test_the_committed_fixtures_are_what_the_script_writes(self) -> None:
+        from tests import prepare_stac_fixture
+
+        for name, data in prepare_stac_fixture.fixtures().items():
+            with self.subTest(name=name):
+                self.assertEqual(
+                    (FIXTURES / "stac" / name).read_bytes(),
+                    data,
+                    "regenerate with tests/prepare_stac_fixture.py and commit the diff",
+                )
 
 
 @unittest.skipIf(pystac is None, "pystac is not installed")

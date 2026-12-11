@@ -11,7 +11,7 @@ heading is the `--model` value and, for a live source, the viewer path
 mixed steps are listed outright in the bundle metadata
 ([`bundle.md`](bundle.md), schema v3).
 
-The geostationary mosaic (`/geo`) is a view, not a dataset: the
+The geostationary mosaic (`/geo`) is a view with no data of its own: the
 viewer opens whichever imager runs answer, clips each disk at the
 midpoints between sub-satellite longitudes and plays them on one timeline
 by valid time.
@@ -24,11 +24,21 @@ change.
 
 ## Forecasts
 
+Five forecast sources are regional, `hrrr`, `rrfs`, `woofnam`, `cmadust`
+and `iconeu`; the others are global. The Eurasian two are below; the North
+American grids overlap, so each is drawn in its own section
+([`hrrr`, `rrfs`](#noaa-hrrr-hrrr), [`woofnam`](#woof-nam-by-recast-woofnam)).
+
+```map {caption="Regional forecast grids over Europe and Asia" height="320px"}
+- {name: "cmadust", box: {south: 15, west: 25, north: 60, east: 150.1}, text: "CMA-CW/DUST, 0.15°", link: "https://xue.ringsaturn.me/cmadust"}
+- {name: "iconeu", box: {south: 29.5, west: -23.5, north: 70.5, east: 62.5}, text: "DWD ICON-EU, 0.0625°", link: "https://xue.ringsaturn.me/iconeu"}
+```
+
 ### NOAA GFS (`gfs`)
 
 In the viewer: [`/gfs`](https://xue.ringsaturn.me/gfs).
 
-0.25° global, hourly to F120 and 3-hourly to F240, four cycles a day.
+0.25° global, hourly to F120 and 3-hourly to F384, four cycles a day.
 
 - 2 m temperature, precipitation rate, categorical precipitation type
   (derived from the rain / freezing-rain / ice-pellet / snow flags), 10 m
@@ -55,7 +65,7 @@ In the viewer: [`/gfs`](https://xue.ringsaturn.me/gfs).
 
 In the viewer: [`/ecmwf`](https://xue.ringsaturn.me/ecmwf).
 
-0.25° global, 3-hourly to F144 and 6-hourly to F240. The subset of the GFS
+0.25° global, 3-hourly to F144 and 6-hourly to F360. The subset of the GFS
 set that open data carries, under the same identities so a model switch
 keeps the layer. `tp` is differenced into an interval-mean rate and the gust
 is an interval maximum, so both series start at F003. The soil layers are
@@ -90,7 +100,8 @@ thickness or wave period.
 
 ### ECMWF IFS HRES via Open-Meteo (`ifshres`, aliases `hres`, `ifs9km`)
 
-In the viewer: [`/ifshres`](https://xue.ringsaturn.me/ifshres).
+Paused: nothing publishes it, its runs are off the bucket and the viewer
+does not offer it. The encoders still build it.
 
 0.1° global, hourly to F090, 3-hourly to F144, 6-hourly to F360, from the
 00Z and 12Z cycles only (complete about 6.5 h after the cycle). ECMWF's
@@ -125,6 +136,17 @@ the model's grid-relative components to east and north. Runs published earlier
 are on a regular 0.03° grid (2441 × 1051), and the viewer clips those to the
 model's footprint.
 
+The map traces the grid's edge cells, one every 60 cells and the corners,
+through the inverse projection (standard parallel 38.5°N, central meridian
+97.5°W, the constants of `tests/test_hrrr.py`); `rrfs` is on the same grid.
+
+```map {caption="The HRRR and RRFS domain, 1799 × 1059 cells of 3 km" height="320px"}
+- name: "hrrr / rrfs"
+  polygon: [[47.84, -134.1], [48.44, -131.88], [49.0, -129.62], [49.53, -127.33], [50.01, -124.99], [50.46, -122.62], [50.86, -120.21], [51.23, -117.77], [51.55, -115.29], [51.83, -112.8], [52.07, -110.28], [52.27, -107.74], [52.42, -105.18], [52.53, -102.62], [52.59, -100.04], [52.62, -97.46], [52.59, -94.89], [52.53, -92.31], [52.42, -89.74], [52.26, -87.19], [52.07, -84.65], [51.83, -82.13], [51.54, -79.64], [51.22, -77.17], [50.85, -74.73], [50.45, -72.32], [50.0, -69.95], [49.51, -67.61], [48.99, -65.31], [48.42, -63.06], [47.84, -60.92], [46.36, -61.82], [44.87, -62.67], [43.38, -63.49], [41.87, -64.28], [40.35, -65.03], [38.83, -65.75], [37.31, -66.43], [35.78, -67.09], [34.25, -67.73], [32.72, -68.34], [31.19, -68.92], [29.66, -69.48], [28.13, -70.02], [26.61, -70.55], [25.1, -71.05], [23.59, -71.53], [22.09, -72.0], [21.14, -72.29], [21.55, -73.9], [21.93, -75.52], [22.28, -77.16], [22.61, -78.81], [22.91, -80.47], [23.19, -82.14], [23.43, -83.83], [23.65, -85.52], [23.84, -87.22], [24.0, -88.93], [24.13, -90.64], [24.23, -92.36], [24.31, -94.08], [24.35, -95.81], [24.36, -97.53], [24.35, -99.26], [24.3, -100.98], [24.23, -102.71], [24.13, -104.43], [23.99, -106.14], [23.83, -107.85], [23.64, -109.55], [23.42, -111.24], [23.18, -112.92], [22.9, -114.6], [22.6, -116.26], [22.27, -117.91], [21.91, -119.54], [21.53, -121.17], [21.14, -122.72], [22.63, -123.18], [24.14, -123.65], [25.65, -124.14], [27.17, -124.65], [28.69, -125.18], [30.22, -125.73], [31.75, -126.3], [33.28, -126.9], [34.81, -127.51], [36.34, -128.16], [37.86, -128.83], [39.39, -129.53], [40.91, -130.26], [42.42, -131.02], [43.92, -131.81], [45.42, -132.65], [46.9, -133.52]]
+  text: "3 km Lambert conformal"
+  link: "https://xue.ringsaturn.me/hrrr"
+```
+
 ### NOAA RRFS (`rrfs`)
 
 In the viewer: [`/rrfs`](https://xue.ringsaturn.me/rrfs).
@@ -149,8 +171,8 @@ In the viewer: [`/woofnam`](https://xue.ringsaturn.me/woofnam).
 nothing resampled and the winds turned to east and north. Hourly to F84 from
 the 00 / 06 / 12 / 18 UTC cycles, complete about 4 h 20 min after the cycle.
 A GPU port of the NAM (NMMB) that NOAA retired, run by Recast from the GFS
-analysis of the same cycle, in NOAA's NAM `awphys` layout; **not an official
-forecast of NOAA or the National Weather Service**. 2 m temperature and dew
+analysis of the same cycle, in NOAA's NAM `awphys` layout; not an official
+forecast of NOAA or the National Weather Service. 2 m temperature and dew
 point, precipitation, sea level pressure, 850 / 700 / 500 / 250 hPa heights,
 925 / 850 / 500 hPa temperature, 10 m / 80 m / 925 / 850 / 250 hPa winds,
 gust, total cloud cover, CAPE, visibility, composite reflectivity, the
@@ -158,6 +180,17 @@ freezing level and the terrain. The files carry no precipitation rate: the
 published one is the mean over each hour, differenced from the model's
 totals, which restart every 12 hours, and it starts at F001. No layer cloud.
 Data: WOOF-NAM by Recast, CC BY 4.0.
+
+The map traces grid 218's edge cells, one every 30 cells and the corners,
+through the inverse projection (tangent at 25°N, central meridian 95°W,
+first cell 12.19°N, 133.459°W, 12 191 m apart).
+
+```map {caption="The WOOF-NAM domain, NCEP grid 218, 614 × 428 cells of 12.19 km" height="320px"}
+- name: "woofnam"
+  polygon: [[12.19, -133.46], [13.05, -130.29], [13.85, -127.07], [14.57, -123.82], [15.21, -120.54], [15.78, -117.22], [16.27, -113.88], [16.68, -110.51], [17.01, -107.13], [17.26, -103.73], [17.43, -100.32], [17.52, -96.9], [17.52, -93.48], [17.45, -90.06], [17.29, -86.65], [17.05, -83.25], [16.72, -79.86], [16.32, -76.49], [15.84, -73.15], [15.28, -69.83], [14.64, -66.54], [14.34, -65.13], [17.51, -64.38], [20.7, -63.59], [23.89, -62.77], [27.08, -61.9], [30.27, -60.98], [33.43, -60.01], [36.55, -58.99], [39.64, -57.91], [42.67, -56.76], [45.64, -55.54], [48.54, -54.24], [51.35, -52.86], [54.09, -51.38], [56.73, -49.8], [57.33, -49.42], [58.18, -54.23], [58.92, -59.15], [59.57, -64.17], [60.11, -69.28], [60.55, -74.46], [60.89, -79.7], [61.13, -84.99], [61.27, -90.32], [61.31, -95.65], [61.25, -100.98], [61.08, -106.3], [60.82, -111.58], [60.45, -116.81], [59.99, -121.97], [59.42, -127.06], [58.75, -132.06], [57.98, -136.95], [57.11, -141.74], [56.13, -146.41], [55.06, -150.95], [54.57, -152.88], [51.96, -150.93], [49.26, -149.1], [46.47, -147.38], [43.62, -145.77], [40.69, -144.24], [37.71, -142.8], [34.68, -141.44], [31.61, -140.15], [28.51, -138.93], [25.39, -137.77], [22.26, -136.67], [19.13, -135.62], [16.01, -134.63], [12.91, -133.67]]
+  text: "12.19 km Lambert conformal"
+  link: "https://xue.ringsaturn.me/woofnam"
+```
 
 ### NOAA GEFS-Aerosols (`gefsaero`)
 
@@ -272,8 +305,8 @@ policy.
 In the viewer: [`/cmageps`](https://xue.ringsaturn.me/cmageps).
 
 0.25° global without the pole rows (1440 × 720 cells, centres 89.875°N to
-89.875°S), 6-hourly to F360 from the 00 / 12 UTC cycles. **Not a member
-and not a deterministic run: statistics of the ensemble** (CMA GRAPES GEPS
+89.875°S), 6-hourly to F360 from the 00 / 12 UTC cycles. Not a member
+and not a deterministic run: statistics of the ensemble (CMA GRAPES GEPS
 v1.3, 30 perturbed members and the control), which is all CMA exchanges.
 Every field carries an `ensemble` block saying which statistic it is
 (docs/bundle.md, "Ensemble").
@@ -318,11 +351,21 @@ Unified Data Policy, free and unrestricted.
 A rolling window is rebuilt every few minutes; each build is a round under
 `<model>.<run>/<HHMM>/`.
 
+The East Asian windows cover the boxes below; `mrms` is drawn in
+[its section](#noaa-mrms-radar-mrms) and `himawarijp` with the other imagers in [its section](#geostationary-imagers-himawari-himawarijp-goeseast-goeswest-meteosat).
+
+```map {caption="Regional observation grids around Japan, Taiwan and Hong Kong" height="320px"}
+- {name: "jma", box: {south: 20.5, west: 121, north: 45.5, east: 149}, text: "JMA precipitation nowcast, 0.005°", link: "https://xue.ringsaturn.me/jma"}
+- {name: "cwa", box: {south: 17.9982, west: 115.0081, north: 28.9982, east: 126.5081}, text: "CWA radar composite, 0.0125° (cell centres)", link: "https://xue.ringsaturn.me/cwa"}
+- {name: "hkonowcast", box: {south: 21.33, west: 112.955, north: 23.49, east: 115.292}, text: "HKO rainfall nowcast, about 0.019° × 0.018°", link: "https://xue.ringsaturn.me/hkonowcast"}
+```
+
 ### NOAA MRMS radar (`mrms`)
 
 In the viewer: [`/mrms`](https://xue.ringsaturn.me/mrms).
 
-0.02° contiguous US, every 2 min, a 4 h window. Composite reflectivity
+0.02° over the contiguous US (130°W–60°W, 20°N–55°N; 3500 × 1750), every
+2 min, a 4 h window. Composite reflectivity
 (`cref`), radar precipitation rate (`prate`) and the radar quality index
 (`rqi`), thinned two to one by block maximum. `rqi` is MRMS's estimate,
 0 to 1 in tenths, of how far the reflectivity near the ground can be
@@ -331,11 +374,15 @@ melting layer); its code 0 marks cells outside radar coverage, which
 `cref` code 0 does not tell from "no echo". The block maximum keeps the
 best cell of each block.
 
+```map {caption="The MRMS grid, 130°W–60°W, 20°N–55°N" height="300px"}
+- {name: "mrms", box: {south: 20, west: -130, north: 55, east: -60}, text: "NOAA MRMS radar, 0.02°, 3500 × 1750", link: "https://xue.ringsaturn.me/mrms"}
+```
+
 ### JMA precipitation nowcast (`jma`)
 
 In the viewer: [`/jma`](https://xue.ringsaturn.me/jma).
 
-0.005° over Japan (121–149°E, 20.5–45.5°N), every 5 min, a 3 h window. The
+0.005° over Japan (121–149°E, 20.5–45.5°N), every 5 min, a 24 h window. The
 agency's high-resolution precipitation nowcast (高解像度降水ナウキャスト)
 publishes intensity classes, not reflectivity, so it ships `prate` alone at
 each class's representative rate (0.5, 3, 7.5, 15, 25, 40, 65, 100 mm/h).
@@ -362,7 +409,7 @@ nearest point. No reduced tier. Attribution: Hong Kong Observatory
 In the viewer: [`/cwa`](https://xue.ringsaturn.me/cwa).
 
 0.0125° over Taiwan and its seas (921 × 881 cells, centres
-115.0081–126.5081°E, 17.9982–28.9982°N), every 10 min, a 3 h window. The
+115.0081–126.5081°E, 17.9982–28.9982°N), every 10 min, a 24 h window. The
 Central Weather Administration's (中央氣象署) composite reflectivity of
 its seven radars, dataset
 [`O-A0059-001`](https://opendata.cwa.gov.tw/dataset/observation/O-A0059-001),
@@ -390,6 +437,14 @@ In the viewer: [`/himawari`](https://xue.ringsaturn.me/himawari), [`/himawarijp`
 | `goeswest` | GOES-18 at 137°W (`noaa-goes18`) | 163–283°E | 10 min, 6 h |
 | `meteosat` | Meteosat-12 at 0° (EUMETSAT Data Store) | 60°W–60°E | hourly, 24 h |
 
+```map {caption="Imager extents: four disks cut at 60°S–60°N and the himawarijp box" height="360px"}
+- {name: "himawari", box: {south: -60, west: 80.7, north: 60, east: -159.3}, text: "80.7–200.7°E, across the antimeridian", link: "https://xue.ringsaturn.me/himawari"}
+- {name: "himawarijp", box: {south: 24, west: 122, north: 46, east: 148}, text: "122–148°E, 24–46°N at 0.01°", link: "https://xue.ringsaturn.me/himawarijp"}
+- {name: "goeseast", box: {south: -60, west: -135.2, north: 60, east: -15.2}, text: "135.2°W–15.2°W", link: "https://xue.ringsaturn.me/goeseast"}
+- {name: "goeswest", box: {south: -60, west: 163, north: 60, east: -77}, text: "163–283°E, across the antimeridian", link: "https://xue.ringsaturn.me/goeswest"}
+- {name: "meteosat", box: {south: -60, west: -60, north: 60, east: 60}, text: "60°W–60°E", link: "https://xue.ringsaturn.me/meteosat"}
+```
+
 The disks are on a 0.04° plate carrée grid, 60°S–60°N; `himawarijp` is
 Himawari-9 over a box around Japan at 0.01° (about 1.1 km, where the
 visible bands' 0.5–1 km sampling shows), built from the six of the disk's
@@ -399,7 +454,7 @@ visible bands' 0.5–1 km sampling shows), built from the six of the disk's
   °C).
 - `ir039`: 3.9 µm brightness temperature (180–407.7 K at 0.9 K), the
   warmest 2 km pixel under each cell and, in the reduced tiers, the
-  warmest code around each site, so a fire's hot spot survives the grid.
+  warmest code around each site, so a fire's hot spot is kept on the grid.
   See [`satellite.md`](satellite.md).
 - `dustrgb`: the Dust RGB composite (red 12.3 − 10.4 µm, green 11.2 −
   8.6 µm, blue 10.4 µm), computed per scan by
@@ -428,8 +483,8 @@ visible bands' 0.5–1 km sampling shows), built from the six of the disk's
   the disk, or an input missing). Xue's own recipe (producer `xue`, version
   the recipe's). See [`satellite.md`](satellite.md).
 
-The live windows end 15–20 min behind real time. **Meteosat publishes only
-the cycle on each hour**: EUMETSAT releases that cycle under CC BY 4.0 and
+The live windows end 15–20 min behind real time. Meteosat publishes only
+the cycle on each hour: EUMETSAT releases that cycle under CC BY 4.0 and
 the cycles between under terms that do not allow this use. Building it
 needs `EUMETSAT_CONSUMER_KEY` / `EUMETSAT_CONSUMER_SECRET` (free at
 <https://api.eumetsat.int/api-key>).

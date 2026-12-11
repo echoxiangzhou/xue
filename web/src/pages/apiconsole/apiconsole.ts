@@ -1,9 +1,11 @@
 import "../../fonts/ibm-plex-mono/ibm-plex-mono.css";
-import "../../style.css";
+import "./apiconsole.page.css";
 
 import { FORECAST_MODEL_IDS } from "../../data/manifest";
-import { DATA_ORIGIN } from "../../site/site";
-import { applyTheme, printOnPaper, toggleTheme } from "../../ui/theme";
+import { manifestFromItem } from "../../data/stacitem";
+import { API_ORIGIN, DATA_ORIGIN } from "../../site/site";
+import { bootPage } from "../../ui/boot";
+import { required } from "../../ui/dom";
 import {
   type Cell,
   type CellGrid,
@@ -31,8 +33,6 @@ import {
  * English only, like the API's own documentation: parameter names, codes
  * and JSON are the content here.
  */
-
-const DEFAULT_API = "https://xue-api.ringsaturn.me";
 
 interface Param {
   name: string;
@@ -107,10 +107,6 @@ const ROUTES: readonly Route[] = [
  * parameters of the request. */
 const LOCATOR_KEYS = ["lat", "lon"] as const;
 
-function byId<T extends HTMLElement>(id: string): T {
-  return document.getElementById(id) as T;
-}
-
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className?: string,
@@ -122,22 +118,20 @@ function element<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-applyTheme();
-printOnPaper();
-byId("theme-toggle").addEventListener("click", () => toggleTheme());
+await bootPage({ localized: false, print: true });
 
-const apiInput = byId<HTMLInputElement>("api-base");
-const routeSelect = byId<HTMLSelectElement>("api-route");
-const fieldsBox = byId<HTMLDivElement>("api-fields");
-const bundlesBox = byId<HTMLDivElement>("api-bundles");
-const locatorBox = byId<HTMLElement>("api-locator");
-const requestUrl = byId<HTMLAnchorElement>("api-request-url");
-const sendButton = byId<HTMLButtonElement>("api-send");
-const copyUrlButton = byId<HTMLButtonElement>("api-copy-url");
-const copyCurlButton = byId<HTMLButtonElement>("api-copy-curl");
-const formError = byId<HTMLParagraphElement>("api-form-error");
-const responseBox = byId<HTMLElement>("api-response");
-const docsLink = byId<HTMLAnchorElement>("api-docs-link");
+const apiInput = required<HTMLInputElement>("api-base");
+const routeSelect = required<HTMLSelectElement>("api-route");
+const fieldsBox = required<HTMLDivElement>("api-fields");
+const bundlesBox = required<HTMLDivElement>("api-bundles");
+const locatorBox = required<HTMLElement>("api-locator");
+const requestUrl = required<HTMLAnchorElement>("api-request-url");
+const sendButton = required<HTMLButtonElement>("api-send");
+const copyUrlButton = required<HTMLButtonElement>("api-copy-url");
+const copyCurlButton = required<HTMLButtonElement>("api-copy-curl");
+const formError = required<HTMLParagraphElement>("api-form-error");
+const responseBox = required<HTMLElement>("api-response");
+const docsLink = required<HTMLAnchorElement>("api-docs-link");
 
 for (const route of ROUTES) routeSelect.append(new Option(route.path, route.path));
 
@@ -148,7 +142,7 @@ let route: Route = CELL_ROUTE;
 
 function readQuery(): void {
   const params = new URLSearchParams(window.location.search);
-  apiInput.value = params.get("api") || DEFAULT_API;
+  apiInput.value = params.get("api") || API_ORIGIN;
   route = ROUTES.find((candidate) => candidate.path === params.get("route")) ?? CELL_ROUTE;
   for (const [key, value] of params) if (key !== "api" && key !== "route") values.set(key, value);
   if (!values.has("source")) values.set("source", "gfs");
@@ -162,7 +156,7 @@ function readQuery(): void {
  * (`route=/v1/cell`, `variables=tmp2m,wind10m`). */
 function writeQuery(): void {
   const pairs: [string, string][] = [["route", route.path]];
-  if (apiInput.value.trim() !== DEFAULT_API) pairs.push(["api", apiInput.value.trim()]);
+  if (apiInput.value.trim() !== API_ORIGIN) pairs.push(["api", apiInput.value.trim()]);
   const keys = new Set(route.params.map((param) => param.name));
   if (route.locator) for (const key of LOCATOR_KEYS) keys.add(key);
   for (const key of keys) {
@@ -174,7 +168,7 @@ function writeQuery(): void {
 }
 
 function apiBase(): string {
-  return apiInput.value.trim().replace(/\/+$/, "") || DEFAULT_API;
+  return apiInput.value.trim().replace(/\/+$/, "") || API_ORIGIN;
 }
 
 // ---------------------------------------------------------------------------
@@ -220,9 +214,22 @@ function loadCatalog(): Promise<Catalog> {
   return catalog;
 }
 
-/** The live run (Collection → pointer → manifest) or a pinned one. The
- * Collection and the pointer are mutable, so a live lookup is held for a
- * minute; a pinned manifest never changes. */
+/** The live run from the source's Item (`<source>/item.json`), its run
+ * directory read off the Item's `manifest` asset. Throws where the Item is
+ * missing or not one this page reads. */
+async function liveRunFromItem(dataOrigin: string, source: string): Promise<RunGrids> {
+  const url = new URL(`${source}/item.json`, dataOrigin).href;
+  const item = await getJson(url, { cache: "no-cache" });
+  const { manifest, manifestUrl } = manifestFromItem(item, url, { requireCoreVariables: false });
+  const root = new URL(dataOrigin).pathname;
+  const path = new URL(manifestUrl).pathname;
+  if (!path.startsWith(root) || !path.endsWith("/manifest.json")) throw new Error("item names no run directory");
+  return { run: path.slice(root.length, -"/manifest.json".length), grids: manifestGrids(manifest) };
+}
+
+/** The live run (the source's Item, else Collection → pointer → manifest)
+ * or a pinned one. The Item, the Collection and the pointer are mutable, so
+ * a live lookup is held for a minute; a pinned manifest never changes. */
 function loadRun(source: string, run: string): Promise<RunGrids> {
   const live = run === "" || run === "latest";
   const key = `${source}|${live ? "latest" : run}`;
@@ -232,6 +239,11 @@ function loadRun(source: string, run: string): Promise<RunGrids> {
     const { dataOrigin } = await loadCatalog();
     let directory: string;
     if (live) {
+      try {
+        return await liveRunFromItem(dataOrigin, source);
+      } catch {
+        // An Item published before the fields the manifest is rebuilt from.
+      }
       const collection = (await getJson(`${dataOrigin}${source}/collection.json`, { cache: "no-cache" })) as Record<
         string,
         unknown
@@ -613,7 +625,7 @@ apiInput.addEventListener("change", () => {
   void fillSources();
   update();
 });
-byId<HTMLFormElement>("api-form").addEventListener("submit", (event) => {
+required<HTMLFormElement>("api-form").addEventListener("submit", (event) => {
   event.preventDefault();
   void send();
 });
@@ -624,7 +636,7 @@ copyCurlButton.addEventListener("click", () => void copy(copyCurlButton, curlCom
  * the gridded sources the viewer knows, not the point products (soundings,
  * airports, stations, storms, fire detections); any id can still be typed. */
 async function fillSources(): Promise<void> {
-  const list = byId<HTMLDataListElement>("api-source-list");
+  const list = required<HTMLDataListElement>("api-source-list");
   const { sources } = await loadCatalog();
   const grids = new Set<string>(FORECAST_MODEL_IDS);
   const offered = route.locator ? sources.filter((source) => grids.has(source.id)) : sources;

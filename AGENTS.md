@@ -17,7 +17,7 @@ forever.
 |---|---|
 | `xuebuild/` | Python build pipeline and **reference encoder** (fetch → GDAL → quantize → residuals → zstd → Zarr store, `.xue` on request → manifest → STAC) |
 | `rust/xue` | Rust decoder; native encoder behind the off-by-default `encoder` feature |
-| `rust/xue-wasm`, `rust/xue-py`, `rust/xue-worker` | wasm bindings (→ `web/src/wasm/`), PyO3 wheel `xuepy` (imported as `xue`), read-only data API (`xue-api-server`, self-hosted; the Worker build is local dev only) |
+| `rust/xue-wasm`, `rust/xue-py`, `rust/xue-worker` | wasm bindings (→ `web/src/wasm/`), PyO3 wheel `xuepy` (imported as `xue`), read-only data API (`xue-api-server`, self-hosted) |
 | `web/src/` | TypeScript frontend: manifest resolution, decode workers, WebGL layers, playback |
 | `tests/` | Python unit/parity tests, `tests/web` (vitest), `tests/e2e` (Playwright) |
 | `docs/` | Normative specs (`zarr-profile.md`, `bundle.md`, `format.md` for the legacy container, `stac.md`, `encoder.md`, products) |
@@ -58,7 +58,7 @@ Single tests and the full matrix: [`.claude/rules/workflow.md`](.claude/rules/wo
    [`cross-implementation.md`](.claude/rules/cross-implementation.md).
 2. **Decoders never drop a version.** Published `.xue` (v1/v2) and older
    metadata schemas stay readable forever.
-3. **Pointer last, never overwrite under an unchanged `?v=`**
+3. **Pointer and live Item last, together; never overwrite under an unchanged `?v=`**
    ([`delivery-and-deploy.md`](.claude/rules/delivery-and-deploy.md#the-data-contract)).
 4. **Shell before data**, for a widened schema or a new source id
    ([`delivery-and-deploy.md`](.claude/rules/delivery-and-deploy.md#two-sided-deploys-shell-first)).

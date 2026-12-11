@@ -10,6 +10,7 @@
 //! missing code.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use futures_util::future::join_all;
 use serde::Deserialize;
@@ -64,15 +65,57 @@ pub(crate) struct ManifestBundle {
 #[derive(Debug, Deserialize)]
 pub(crate) struct Store {
     pub path: String,
-    /// The store's CRC-32, its `?v=`; the identity an isolate cache keys the
+    /// The store's CRC-32, its `?v=`; the identity the process cache keys the
     /// immutable group/array/index reads by.
     pub crc32: String,
 }
 
 pub(crate) struct Run {
-    pub manifest: Manifest,
+    pub manifest: Rc<Manifest>,
     pub dir: String,
     pub run_time: Option<String>,
+}
+
+/// The longest source id accepted; the published ids are a few letters.
+const MAX_SOURCE_LENGTH: usize = 64;
+
+/// The most bundles one point or cell read may name, after repeats are
+/// dropped. GFS, the largest source, publishes 133 bundles (106 scalar and
+/// 27 vector in `rust/xue/registry.json`), so a whole run still fits in one
+/// request with room to grow, while a request cannot make the handler walk
+/// an unbounded list.
+pub(crate) const MAX_VARIABLES: usize = 256;
+
+/// Check that `source` can only name a Collection: one path segment of
+/// letters, digits, `-` and `_`, as every published source id is. The id is
+/// spliced into object paths (`<source>/collection.json`), and the query
+/// string decodes `%3F`, `%2F` and `%2E` into characters that would make it
+/// name another object.
+pub(crate) fn check_source(source: &str) -> Result<(), HttpError> {
+    let valid = !source.is_empty()
+        && source.len() <= MAX_SOURCE_LENGTH
+        && source
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+    if valid {
+        Ok(())
+    } else {
+        Err(HttpError::new(
+            400,
+            "invalid_parameter",
+            "source must be a source id: letters, digits, '-' and '_'",
+        ))
+    }
+}
+
+/// Whether a run directory is one of `source`'s. The builds name every run
+/// directory `<source>.<run id>` (a rolling window adds `/<round>`), so the
+/// first segment's prefix is the source.
+fn run_of_source(dir: &str, source: &str) -> bool {
+    dir.split('/')
+        .next()
+        .and_then(|head| head.strip_prefix(source))
+        .is_some_and(|rest| rest.starts_with('.'))
 }
 
 /// Resolve a run to its manifest. With `run` the manifest is read directly and
@@ -83,10 +126,21 @@ pub(crate) async fn resolve_run(
     source: &str,
     run: Option<&str>,
 ) -> Result<Run, HttpError> {
+    check_source(source)?;
     if let Some(run) = run {
         let dir = zarr::run_directory(run).ok_or_else(|| {
             HttpError::new(400, "invalid_parameter", format!("invalid run {run}"))
         })?;
+        // Without this a pinned run of one source would be answered, and
+        // cached for a day, under another source's name.
+        if !run_of_source(&dir, source) {
+            return Err(HttpError::new(
+                400,
+                "invalid_parameter",
+                format!("run {run} is not a run of source {source}"),
+            )
+            .with_detail(json!({ "source": source, "run": run })));
+        }
         let manifest: Manifest =
             data.json(&format!("{dir}/manifest.json"))
                 .await
@@ -103,7 +157,7 @@ pub(crate) async fn resolve_run(
                 })?;
         let run_time = manifest.run_time.clone();
         return Ok(Run {
-            manifest,
+            manifest: Rc::new(manifest),
             dir,
             run_time,
         });
@@ -144,9 +198,9 @@ pub(crate) async fn resolve_run(
             .with_detail(json!({ "product": product, "endpoint": endpoint })));
         }
     };
-    // The live manifest is immutable for this pointer's crc, so an isolate
-    // that already read it answers the next request without R2.
-    let manifest: Manifest = data.json_cached(&manifest_path, &manifest_crc32).await?;
+    // The live manifest is immutable for this pointer's crc, so a process
+    // that already read it answers the next request without the origin.
+    let manifest: Rc<Manifest> = data.json_cached(&manifest_path, &manifest_crc32).await?;
     let dir = manifest_path
         .rsplit_once('/')
         .map(|(dir, _)| dir.to_owned())
@@ -316,12 +370,14 @@ async fn read_bundle_series(
     cell: ProbeCell,
     indices: &[u32],
 ) -> Result<Vec<Option<f64>>, HttpError> {
-    let layout: ArrayLayout = zarr::parse_array_metadata(
-        &data
-            .text_cached(&format!("{store_base}/{}/zarr.json", variable.id), version)
-            .await?,
-    )
-    .map_err(storage_error)?;
+    let layout: ArrayLayout = *data
+        .text_parsed_cached(
+            &format!("{store_base}/{}/zarr.json", variable.id),
+            version,
+            "array",
+            |text| zarr::parse_array_metadata(text).map_err(storage_error),
+        )
+        .await?;
     // The codebook is the group's of the store being read: a series store's
     // widened variable is a uint16 array whose codes only its own codebook
     // reads.
@@ -342,31 +398,31 @@ async fn read_bundle_series(
 
     // The index per shard the requested frames touch (one shard on a store the
     // exporter writes; kept general for the earlier shape).
-    let mut shard_indices: Vec<(u32, Vec<Option<zarr::ShardIndexEntry>>)> = Vec::new();
+    let mut shard_indices: Vec<(u32, Rc<Vec<Option<zarr::ShardIndexEntry>>>)> = Vec::new();
     for (time_chunk, _) in &by_chunk {
         let (shard, _) = zarr::shard_of(&layout, *time_chunk);
         if shard_indices.iter().any(|(held, _)| *held == shard) {
             continue;
         }
-        let index = zarr::parse_shard_index(
-            &data
-                .suffix_cached(
-                    &format!("{store_base}/{}", zarr::shard_path(&variable.id, shard)),
-                    zarr::shard_index_length(layout.chunks_per_shard as usize) as u64,
-                    version,
-                )
-                .await?,
-            layout.chunks_per_shard as usize,
-        )
-        .map_err(storage_error)?;
+        let index = data
+            .suffix_parsed_cached(
+                &format!("{store_base}/{}", zarr::shard_path(&variable.id, shard)),
+                zarr::shard_index_length(layout.chunks_per_shard as usize) as u64,
+                version,
+                |bytes| {
+                    zarr::parse_shard_index(bytes, layout.chunks_per_shard as usize)
+                        .map_err(storage_error)
+                },
+            )
+            .await?;
         shard_indices.push((shard, index));
     }
 
     // The chunks a series touches are independent, so read them together
     // rather than one after another: on a map store the whole axis is one
     // round trip per time chunk, and reading them sequentially turned a point
-    // query into twenty-seven R2 round trips. Batched so a very long axis (a
-    // seasonal run) does not open hundreds of R2 operations at once.
+    // query into twenty-seven origin round trips. Batched so a very long axis (a
+    // seasonal run) does not open hundreds of origin reads at once.
     let mut values: Vec<Option<f64>> = vec![None; indices.len()];
     for batch in by_chunk.chunks(12) {
         let chunk_results = join_all(batch.iter().map(|(time_chunk, positions)| {
@@ -428,14 +484,48 @@ struct Series {
     unit_seconds: Option<u32>,
 }
 
-/// The bundles to read: those asked for, or the run's first.
+fn unknown_bundle(source: &str, manifest: &Manifest, bundle_id: &str) -> HttpError {
+    let available: Vec<&str> = manifest
+        .bundles
+        .iter()
+        .map(|bundle| bundle.variable.as_str())
+        .collect();
+    HttpError::new(
+        404,
+        "unknown_variable",
+        format!("source {source} has no bundle {bundle_id}"),
+    )
+    .with_detail(json!({ "available": available }))
+}
+
+/// The bundles to read: those asked for, each once and in the order first
+/// named, or the run's first. Every one is checked against the manifest
+/// before any store is read, so naming an unknown bundle costs no store read.
 fn bundle_ids(
     source: &str,
     manifest: &Manifest,
     asked: &Option<Vec<String>>,
 ) -> Result<Vec<String>, HttpError> {
     let bundle_ids: Vec<String> = match asked {
-        Some(variables) if !variables.is_empty() => variables.clone(),
+        Some(variables) if !variables.is_empty() => {
+            let mut seen = std::collections::HashSet::new();
+            let mut unique = Vec::new();
+            for variable in variables {
+                if !seen.insert(variable.as_str()) {
+                    continue;
+                }
+                if unique.len() == MAX_VARIABLES {
+                    return Err(HttpError::new(
+                        400,
+                        "invalid_parameter",
+                        format!("at most {MAX_VARIABLES} distinct variables per request"),
+                    )
+                    .with_detail(json!({ "maxVariables": MAX_VARIABLES })));
+                }
+                unique.push(variable.clone());
+            }
+            unique
+        }
         _ => manifest
             .bundles
             .first()
@@ -448,6 +538,14 @@ fn bundle_ids(
             "no_live_run",
             format!("source {source} publishes no bundles"),
         ));
+    }
+    if let Some(unknown) = bundle_ids.iter().find(|id| {
+        !manifest
+            .bundles
+            .iter()
+            .any(|bundle| &&bundle.variable == id)
+    }) {
+        return Err(unknown_bundle(source, manifest, unknown));
     }
     Ok(bundle_ids)
 }
@@ -481,19 +579,7 @@ async fn read_series(
             .bundles
             .iter()
             .find(|bundle| &bundle.variable == bundle_id)
-            .ok_or_else(|| {
-                let available: Vec<&str> = manifest
-                    .bundles
-                    .iter()
-                    .map(|bundle| bundle.variable.as_str())
-                    .collect();
-                HttpError::new(
-                    404,
-                    "unknown_variable",
-                    format!("source {source} has no bundle {bundle_id}"),
-                )
-                .with_detail(json!({ "available": available }))
-            })?;
+            .ok_or_else(|| unknown_bundle(source, manifest, bundle_id))?;
         let store = bundle
             .series
             .as_ref()
@@ -508,14 +594,15 @@ async fn read_series(
         let store_base = format!("{dir}/{}", store.path);
         // A shared store holds every bundle of its tier, so the group is
         // opened for this entry's bundle; a single-bundle store ignores it.
-        let group = zarr::parse_group_metadata_for(
-            &data
-                .text_cached(&format!("{store_base}/zarr.json"), &store.crc32)
-                .await?,
-            bundle_id,
-        )
-        .map_err(storage_error)?;
-        let metadata = group.metadata;
+        let group = data
+            .text_shared_parsed_cached(
+                &format!("{store_base}/zarr.json"),
+                &store.crc32,
+                &format!("group:{bundle_id}"),
+                |text| zarr::parse_group_metadata_for(text, bundle_id).map_err(storage_error),
+            )
+            .await?;
+        let metadata = &group.metadata;
         let bundle_cell = match target {
             Target::Point { lon, lat } => {
                 zarr::probe_cell(&metadata.grid, lon, lat).ok_or_else(|| {
@@ -723,10 +810,7 @@ pub async fn read_cell(data: &Data, query: &CellQuery) -> Result<(Value, String)
     let column = index("column", query.column.as_deref())?;
 
     let run = resolve_run(data, &source, Some(run_name)).await?;
-    let mut bundle_ids = bundle_ids(&source, &run.manifest, &query.variables)?;
-    // Asking twice reads once; the order a client lists them in is echoed.
-    let mut seen = std::collections::HashSet::new();
-    bundle_ids.retain(|id| seen.insert(id.clone()));
+    let bundle_ids = bundle_ids(&source, &run.manifest, &query.variables)?;
     let series = read_series(
         data,
         &source,

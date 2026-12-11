@@ -1,12 +1,14 @@
 // The point probe panel: the pin, the series it reads at one cell across the
 // axis, the meteogram rows, the terrain column and the station chips. The
 // arithmetic lives in probe.ts and meteogram.ts; this is the controller.
+
 import { type Map as MaplibreMap, Marker } from "maplibre-gl";
 import type { PageState } from "../../app/pagestate";
 import type { PointSession, VariableSession } from "../../app/session";
 import { linkPoint } from "../../app/urlstate";
 import type { ViewState } from "../../app/viewstate";
 import { domainContains, type LambertDomain, lambertCone } from "../../data/domain";
+import { geoGrid } from "../../data/gridmap";
 import { identifyBundle } from "../../data/identity";
 import { disrpClassLabelKey } from "../../data/levels";
 import {
@@ -75,8 +77,9 @@ import type {
 import { synopObservedValue, synopRowObservations, synopTakesRow } from "../../products/stations/synopobs";
 import { decodeValue } from "../../render/palettes";
 import { escapes } from "../../ui/escapestack";
-import { formatPointDegrees } from "../../ui/format";
+import { formatPointDegrees, normalizeLongitude } from "../../ui/format";
 import { shellPath, t } from "../../ui/i18n/i18n";
+import type { RunEnd, RunLifetime, Scope } from "../../ui/scope";
 import { createSheet } from "../../ui/sheet";
 import type { TimelineSegment } from "../../ui/timeline";
 import { setPinnedZone, zoneAt, zoneDisplayName } from "../../ui/timezone";
@@ -101,6 +104,7 @@ import {
 import {
   alignSeries,
   type DayMark,
+  drawCompared,
   drawMeteogram,
   frameIndexAtX,
   type MeteogramRowData,
@@ -115,8 +119,6 @@ import {
 import {
   bilinearCells,
   blendValues,
-  geoGrid,
-  normalizeLongitude,
   ProbeSeries,
   type ProbeValue,
   type ProbeVariable,
@@ -139,7 +141,6 @@ export interface ProbePanelDeps {
       | "activeSession"
       | "activeVariable"
       | "currentRun"
-      | "initializeSequence"
       | "manifest"
       | "metadata"
       | "ready"
@@ -148,6 +149,9 @@ export interface ProbePanelDeps {
   > &
     // A scrub on a chart bumps the generation like a scrub on the track.
     Pick<PageState, "generation">;
+  /** The run lifetime (`scope.ts`): a pin's session is taken up only
+   * into the run it was opened for. */
+  readonly runs: Pick<RunLifetime, "current">;
   readonly map: MaplibreMap;
   readonly view: ViewState;
   readonly slider: HTMLInputElement;
@@ -172,7 +176,15 @@ export interface ProbePanelDeps {
   readonly planeCache: ReadonlyMap<string, { plane: Uint8Array; session: VariableSession }>;
   readonly slotSessions: () => VariableSession[];
   readonly probeSession: () => VariableSession | null;
-  readonly loadVariable: (variableId: ForecastBundleId, sequence: number, role: "probe") => Promise<VariableSession>;
+  /** The swipe's other side while it shows the field the pin reads: its
+   * session, its name, and its frame for one of A's (null where it has
+   * none). Null with no comparison open. */
+  readonly compared: () => {
+    session: VariableSession;
+    label: string;
+    offsetForFrame: (index: number) => number | null;
+  } | null;
+  readonly loadVariable: (variableId: ForecastBundleId, run: Scope<RunEnd>, role: "probe") => Promise<VariableSession>;
   readonly probeKey: (session: PointSession, variable: BundleVariable) => string;
   readonly probeVariables: (session: PointSession) => ProbeVariable[];
   readonly memberProbeOffsets: (session: VariableSession) => number[];
@@ -493,6 +505,19 @@ export function createProbePanel(deps: ProbePanelDeps) {
     const value = document.createElement("output");
     value.className = "probe-value";
     value.id = "probe-value";
+    // The swipe's other side at the same cell and valid time, and A less B:
+    // out of the layout with no comparison open.
+    const comparedLine = document.createElement("div");
+    comparedLine.className = "probe-b";
+    comparedLine.id = "probe-b";
+    comparedLine.hidden = true;
+    const comparedTag = document.createElement("span");
+    comparedTag.className = "probe-b-tag";
+    const comparedValue = document.createElement("output");
+    comparedValue.className = "probe-b-value";
+    const comparedDiff = document.createElement("span");
+    comparedDiff.className = "probe-b-diff";
+    comparedLine.append(comparedTag, comparedValue, comparedDiff);
     const meta = document.createElement("span");
     meta.className = "probe-meta";
     meta.id = "probe-meta";
@@ -549,7 +574,7 @@ export function createProbePanel(deps: ProbePanelDeps) {
     const codeLine = document.createElement("span");
     codeLine.className = "probe-code-line";
     codeLine.append(code, airport, aqChip, alertChip);
-    headline.append(codeLine, value);
+    headline.append(codeLine, value, comparedLine);
     metaLine.append(meta, coords, cell, elevation, zone, compare, workbench, footer, close);
     axis.append(metaLine, canvas);
     head.append(headline, axis);
@@ -586,6 +611,10 @@ export function createProbePanel(deps: ProbePanelDeps) {
       compare,
       workbench,
       value,
+      comparedLine,
+      comparedTag,
+      comparedValue,
+      comparedDiff,
       meta,
       canvas,
       count,
@@ -929,7 +958,7 @@ export function createProbePanel(deps: ProbePanelDeps) {
   const PROBE_OPEN_CONCURRENCY = 6;
   /** The bundles waiting to be opened, in the order asked for, and the
    * ones waiting or opening — so a second ask for one of them is a no-op. */
-  const probeOpenQueue: { id: string; sequence: number }[] = [];
+  const probeOpenQueue: { id: string; scope: Scope<RunEnd> }[] = [];
   const probeOpening = new Set<string>();
   let probeOpenCount = 0;
   /** How often each bundle has failed to open for the pin on screen, by
@@ -951,12 +980,12 @@ export function createProbePanel(deps: ProbePanelDeps) {
    * may hold waits until then. Each session asks for its series the moment it is ready. */
   function ensureProbeSessions(): void {
     if (!probe || !deps.page.manifest || !deps.page.ready) return;
-    const sequence = deps.page.initializeSequence;
+    const scope = deps.runs.current();
     for (const id of probeBundleIds()) {
       const awaiting = columns.awaiting(id);
       if (requestBundleSeries(id) || awaiting || probeOpening.has(id)) continue;
       probeOpening.add(id);
-      probeOpenQueue.push({ id, sequence });
+      probeOpenQueue.push({ id, scope });
     }
     openQueuedProbeSessions();
   }
@@ -967,21 +996,21 @@ export function createProbePanel(deps: ProbePanelDeps) {
   function openQueuedProbeSessions(): void {
     const wanted = new Set(probe && deps.page.manifest ? probeBundleIds() : []);
     while (probeOpenCount < PROBE_OPEN_CONCURRENCY && probeOpenQueue.length > 0) {
-      const { id, sequence } = probeOpenQueue.shift()!;
-      if (sequence !== deps.page.initializeSequence || !wanted.has(id)) {
+      const { id, scope } = probeOpenQueue.shift()!;
+      if (!scope.live || !wanted.has(id)) {
         probeOpening.delete(id);
         continue;
       }
       probeOpenCount += 1;
-      void loadVariable(id, sequence, "probe")
+      void loadVariable(id, scope, "probe")
         .then((session) => {
-          if (sequence !== deps.page.initializeSequence || !probe) return;
+          if (!scope.live || !probe) return;
           requestProbeSeries(session);
           scheduleProbeRender();
         })
         .catch((error: unknown) => {
           if (error instanceof DOMException && error.name === "AbortError") return;
-          const key = `${sequence}:${id}`;
+          const key = `${scope.sequence}:${id}`;
           const failures = (probeOpenFailures.get(key) ?? 0) + 1;
           probeOpenFailures.set(key, failures);
           // Diagnostics stay English: a row that cannot open is a console
@@ -996,7 +1025,7 @@ export function createProbePanel(deps: ProbePanelDeps) {
             // Another point or another dataset since: its own opens are
             // under way. Asking for every wanted bundle again opens the ones
             // that are neither open nor opening, which is this one.
-            if (!pinned || probe !== pinned || sequence !== deps.page.initializeSequence) return;
+            if (!pinned || probe !== pinned || !scope.live) return;
             ensureProbeSessions();
           }, PROBE_OPEN_RETRY_MS * failures);
         })
@@ -1374,6 +1403,7 @@ export function createProbePanel(deps: ProbePanelDeps) {
       probePanel.hint.textContent = "";
       probePanel.canvas.getContext("2d")?.clearRect(0, 0, probePanel.canvas.width, probePanel.canvas.height);
       syncProbeRowElements([]);
+      renderCompared(null, null, null);
       renderProbeAirportChip();
       renderProbeObservations();
       soundingSection.render();
@@ -1450,12 +1480,18 @@ export function createProbePanel(deps: ProbePanelDeps) {
       }
     }
 
+    // The comparison reads the same field at the same cell: a total, a
+    // composite or a mosaic member has nothing on B's side to set beside it.
+    const compared =
+      cell && !member && !total && !session.composite ? comparedSeries(series, session, offsets.length) : null;
+    renderCompared(compared, session, typeof current === "number" ? current : null, index);
+
     const sampled = values.reduce<number>((total, value) => total + (value === undefined ? 0 : 1), 0);
     probePanel.count.textContent = cell && !session.composite ? `${sampled} / ${offsets.length}` : "";
     probePanel.hint.textContent =
       !cell || session.composite ? "" : sampled >= offsets.length ? t("probeComplete") : t("probeHint");
-    drawProbeChart(values, index, variable);
-    renderProbeRows(series, index);
+    drawProbeChart(values, index, variable, compared?.values ?? null);
+    renderProbeRows(series, index, compared?.values ?? null);
     renderProbeGauge(series, index);
     renderProbeObservations();
     // The ascent under the rows: its own time, never the playhead's, but the
@@ -1463,6 +1499,51 @@ export function createProbePanel(deps: ProbePanelDeps) {
     soundingSection.render();
     syncSkewtSheetTitle();
     probeLayout?.sync();
+  }
+
+  /** B's series on A's axis: each of A's frames reads the frame of B's that
+   * the map shows beside it. Null unless B shows the very field the pin
+   * reads and covers the pinned cell. */
+  function comparedSeries(
+    series: ProbeSeries,
+    session: VariableSession,
+    count: number,
+  ): { label: string; values: ProbeValue[] } | null {
+    const compared = deps.compared();
+    if (!compared || compared.session.id !== session.id || !series.cellFor(compared.session.metadata)) return null;
+    const variables = probeVariables(compared.session);
+    const values: ProbeValue[] = [];
+    for (let index = 0; index < count; index += 1) {
+      const offset = compared.offsetForFrame(index);
+      values.push(offset === null ? null : probeSeriesValues(series, variables, [offset])[0]);
+    }
+    return { label: compared.label, values };
+  }
+
+  /** The line under the value: B's reading at the playhead and A less B. */
+  function renderCompared(
+    compared: { label: string; values: ProbeValue[] } | null,
+    session: VariableSession | null,
+    current: number | null,
+    index = 0,
+  ): void {
+    const line = probePanel.comparedLine;
+    line.hidden = compared === null || session === null;
+    if (compared === null || session === null) return;
+    const variable = session.variable;
+    const other = compared.values[index];
+    probePanel.comparedTag.textContent = compared.label;
+    probePanel.comparedValue.value =
+      typeof other === "number"
+        ? `${formatProbeValue(variable, variableDisplayValue(variable, other))} ${variableDisplayUnit(variable)}`.trimEnd()
+        : "--";
+    if (typeof other === "number" && current !== null) {
+      const difference = variableDisplayValue(variable, current) - variableDisplayValue(variable, other);
+      const text = formatProbeValue(variable, Math.abs(difference));
+      probePanel.comparedDiff.textContent = `A−B ${Number(text) === 0 ? "±" : difference > 0 ? "+" : "−"}${text}`;
+    } else {
+      probePanel.comparedDiff.textContent = "";
+    }
   }
 
   /** The warning drawn under the pin, highest level first: read off the
@@ -1765,7 +1846,7 @@ export function createProbePanel(deps: ProbePanelDeps) {
 
   /** The meteogram rows: read every series onto the primary axis, write the
    * readouts, draw the traces. */
-  function renderProbeRows(series: ProbeSeries, index: number): void {
+  function renderProbeRows(series: ProbeSeries, index: number, compared: readonly ProbeValue[] | null = null): void {
     const specs = currentMeteogramRows();
     // The aerodrome forecast is a row of the airport product, not of the run,
     // so it is appended rather than derived from the manifest — and only
@@ -1835,6 +1916,11 @@ export function createProbePanel(deps: ProbePanelDeps) {
       if (spec.quartiles) {
         const [low, high] = spec.quartiles.map((id) => probeSessionSeries(series, pointSession(id), leads).values);
         row.quartiles = [low!, high!];
+      }
+      // The comparison rides the row the field on screen stands for, the
+      // first of them: the terrain row's temperature is A's alone, corrected.
+      if (compared && spec.id !== "terrain" && spec.bundles[0] === active && !rows.some((done) => done.compared)) {
+        row.compared = compared;
       }
       const total = spec.id === "precipitation" ? precipitationTotal(row.series[0]!, leads) : null;
       if (total) row.total = total.values;
@@ -2022,7 +2108,12 @@ export function createProbePanel(deps: ProbePanelDeps) {
   /** The series as a sparkline: sampled frames joined, gaps left open, the
    * playhead marked. Values are quantized, so the ladder in a flat stretch is
    * the codebook's own step, not noise. */
-  function drawProbeChart(values: ProbeValue[], selected: number, variable: BundleVariable): void {
+  function drawProbeChart(
+    values: ProbeValue[],
+    selected: number,
+    variable: BundleVariable,
+    compared: ProbeValue[] | null = null,
+  ): void {
     const canvas = probePanel.canvas;
     const context = canvas.getContext("2d");
     if (!context || canvas.hidden) return;
@@ -2052,7 +2143,7 @@ export function createProbePanel(deps: ProbePanelDeps) {
     const plotWidth = Math.max(1, width - gutter);
     let lowest = Infinity;
     let highest = -Infinity;
-    for (const value of values) {
+    for (const value of [...values, ...(compared ?? [])]) {
       if (typeof value !== "number") continue;
       lowest = Math.min(lowest, value);
       highest = Math.max(highest, value);
@@ -2090,6 +2181,9 @@ export function createProbePanel(deps: ProbePanelDeps) {
     context.lineTo(Math.round(x(selected)) + 0.5, bottom);
     context.stroke();
     context.globalAlpha = 1;
+
+    // B's series under A's, dotted in the same ink (`meteogram.ts::drawCompared`).
+    if (compared) drawCompared(context, compared, x, y, accent);
 
     context.strokeStyle = accent;
     context.lineWidth = 1.5;

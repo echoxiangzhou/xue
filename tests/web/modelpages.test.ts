@@ -1,6 +1,5 @@
-/** The datasets' pages (`/hrrr`): the path mapping, where an old
- * `?model=` link moves, the head each page is built with and the names the
- * build refuses. */
+/** The datasets' pages (`/hrrr`): the path mapping, the head each page is
+ * built with and the names the build refuses. */
 
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -10,9 +9,7 @@ import { describe, expect, it } from "vitest";
 import { FORECAST_MODELS, type ForecastModelId, isCaseOnlyModel, liveModelIds } from "../../web/src/data/manifest";
 import {
   FORECAST_MODEL_IDS,
-  legacyModelLocation,
-  MODEL_ALIASES,
-  modelForAlias,
+  modelFromParam,
   modelFromPathname,
   NO_PAGE_MODEL_IDS,
 } from "../../web/src/data/modelpaths";
@@ -52,14 +49,15 @@ describe("the dataset paths", () => {
     expect(modelPagePaths(["gfs", "hrrr"])).toEqual(["/gfs", "/hrrr"]);
   });
 
-  it("map every spelling to a dataset the table has", () => {
-    for (const [alias, id] of Object.entries(MODEL_ALIASES)) {
-      expect(alias).toBe(alias.toLowerCase());
-      expect(id in FORECAST_MODELS, alias).toBe(true);
-      expect(modelForAlias(alias.toUpperCase())).toBe(id);
+  it("read ?model= as a canonical id the table has, in any case", () => {
+    for (const id of [...FORECAST_MODEL_IDS, "woof", "efas", "efaswb", "era5", "cams"]) {
+      expect(id in FORECAST_MODELS, id).toBe(true);
+      expect(modelFromParam(id.toUpperCase())).toBe(id);
     }
-    expect(modelForAlias("constructor")).toBeNull();
-    expect(modelForAlias("icon")).toBeNull();
+    expect(modelFromParam(" hrrr ")).toBe("hrrr");
+    expect(modelFromParam("constructor")).toBeNull();
+    expect(modelFromParam("icon")).toBeNull();
+    expect(modelFromParam("goes-east")).toBeNull();
   });
 
   it("read one segment, a canonical id in the set", () => {
@@ -73,34 +71,6 @@ describe("the dataset paths", () => {
     expect(modelFromPathname("/gfs", ids)).toBeNull();
     expect(modelFromPathname("/", ids)).toBeNull();
     expect(modelFromPathname("/tc/2026/", ids)).toBeNull();
-  });
-});
-
-describe("the move of an old ?model= link", () => {
-  const ids = new Set(FORECAST_MODEL_IDS);
-
-  it("moves a live dataset to its path and keeps the rest of the query", () => {
-    expect(legacyModelLocation("/", "?model=ECMWF&type=wind850&lang=zh", ids)).toBe("/ecmwf?type=wind850&lang=zh");
-    expect(legacyModelLocation("/index.html", "?model=himawari-9", ids)).toBe("/himawari");
-    expect(legacyModelLocation("/ja/", "?model=goes-east&type=ir", ids)).toBe("/ja/goeseast?type=ir");
-    expect(legacyModelLocation("/", "?model=worldview&gibs=aqua", ids)).toBe("/gibs?gibs=aqua");
-  });
-
-  it("sends a case-only or unknown dataset home without the parameter", () => {
-    expect(legacyModelLocation("/", "?model=era5&type=temp", ids)).toBe("/?type=temp");
-    expect(legacyModelLocation("/", "?model=nope", ids)).toBe("/");
-    // A spelling outside a build's served set goes home too.
-    expect(legacyModelLocation("/", "?model=hrrr", new Set(["gfs"]))).toBe("/");
-  });
-
-  it("leaves a case, a path and a link without the parameter alone", () => {
-    expect(legacyModelLocation("/", "?case=ida-2021&model=gfs", ids)).toBeNull();
-    expect(legacyModelLocation("/hrrr", "?model=gfs", ids)).toBeNull();
-    expect(legacyModelLocation("/showcase", "?model=gfs", ids)).toBeNull();
-    expect(legacyModelLocation("/", "?type=wind", ids)).toBeNull();
-    // A dataset with no page is opened by the parameter: its link stays.
-    expect(legacyModelLocation("/", "?model=mrms3d&type=refl3d", ids)).toBeNull();
-    expect(legacyModelLocation("/", "?model=mrms-3d", new Set(["gfs"]))).toBeNull();
   });
 });
 

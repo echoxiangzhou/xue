@@ -1,5 +1,5 @@
 import "../fonts/ibm-plex-mono/ibm-plex-mono.css";
-import "../style.css";
+import "./main.page.css";
 
 import {
   GeolocateControl,
@@ -30,36 +30,29 @@ import {
   type ForecastBundleId,
   type ForecastManifest,
   type ForecastModelId,
-  fetchManifest,
-  fetchRunManifest,
   frameOffsets,
   HOUR_SECONDS,
   hasBundle,
   isBundleVariableId,
   isServedModel,
   type KnownBundleId,
-  modelDefaultVariable,
   overlayResolutionPreference,
   parseBundleMetadata,
   pickBundleVariant,
   type ResolutionPreference,
   sameTimeAxis,
   settleBundleVariant,
+  type VariantDescriptor,
 } from "../data/manifest";
-import { isPressureBundle, PRESSURE_BUNDLE_IDS, type PressureBundleId } from "../data/pressure";
+import { isPressureBundle, type PressureBundleId } from "../data/pressure";
 import { variableKey } from "../data/sessionkeys";
+import { fetchLiveRun, fetchRunFromItems } from "../data/stacfetch";
 import { type Sampling, variableSpec } from "../data/variables";
 import { fetchPoster, isPosterSupported } from "../decode/poster";
 import { steppedPrecipitationPalette } from "../derive/composite";
 import { createDerived, type DerivedId, storedSetupLayers } from "../derive/derived";
 import { createCaseView } from "../features/case/caseview";
-import {
-  boundsCentre,
-  caseParts,
-  fetchCaseManifest,
-  fetchCatalog,
-  type ShowcaseCase,
-} from "../features/case/showcase-catalog";
+import { boundsCentre, fetchCaseManifest, fetchCatalog, type ShowcaseCase } from "../features/case/showcase-catalog";
 import { createCrossSectionShell } from "../features/crosssection/shell";
 import { createExportSheet, sourceCredit } from "../features/export/exportsheet";
 import { type PrintSheetDeps, printMapSheet } from "../features/export/printmap";
@@ -69,6 +62,8 @@ import { createParticles, PARTICLES_KEY, type WindState } from "../features/part
 import { createPrecipPhase } from "../features/precipphase/precipphaseview";
 import type { ProbeVariable } from "../features/probe/probe";
 import { createProbePanel } from "../features/probe/probepanel";
+import { heldFrameIndex, swipeComparable } from "../features/swipe/swipe";
+import { createSwipe } from "../features/swipe/swipeview";
 import { createTotals, type TotalsState } from "../features/totals/totalsview";
 import { createVolumeView, type VolumeState } from "../features/volume/volumeview";
 import {
@@ -78,10 +73,12 @@ import {
   FORECAST_ANCHOR_LAYER,
   syncReliefLayers,
 } from "../map/basemap";
+import { anyGrid } from "../map/grid/gridstate";
 import { createMapDecor } from "../map/mapdecor";
 import { grid, onMapPrefsChange } from "../map/mapprefs";
 import type { MeasureKind, MeasureTool } from "../map/measure";
 import { PeakLabels } from "../map/peaks";
+import { PlaceSearchControl } from "../map/placesearch";
 import { createRelief } from "../map/relief";
 import { TERRAIN_CAMERA_MAX_ZOOM, TERRAIN_MESH_SOURCE } from "../map/terrain/terrain";
 import { registerTerrainProtocol } from "../map/terrain/terrainprotocol";
@@ -100,6 +97,8 @@ import { modelPageHead } from "../site/modelpage";
 import { applyPageMeta } from "../site/pagemeta";
 import { dataBaseUrl } from "../site/site";
 import { casePathname, localizedPath } from "../site/sitepaths";
+import { bootPage } from "../ui/boot";
+import { required } from "../ui/dom";
 import { escapes } from "../ui/escapestack";
 import {
   applyStaticMessages,
@@ -107,13 +106,13 @@ import {
   intlLocale,
   LANGUAGE_PATHS,
   locale,
-  localeReady,
   onLocaleChange,
   t,
 } from "../ui/i18n/i18n";
 import { DEFAULT_FPS, defaultFpsForLoop, nextFps, parseStoredFps } from "../ui/playback";
+import { createRunLifetime, type RunEnd, type Scope } from "../ui/scope";
 import { createSheet } from "../ui/sheet";
-import { applyTheme, onThemeChange } from "../ui/theme";
+import { onThemeChange } from "../ui/theme";
 import {
   displayZone,
   formatClockStamp,
@@ -159,6 +158,8 @@ import { createPreloadCard } from "./preloadcard";
 import { createPrimarySwitch, sameTier } from "./primaryswitch";
 import { createRail } from "./railview";
 import { makeSlot as newSlot, type RasterSlot } from "./rasterslot";
+import { createRunOpener } from "./runopen";
+import { createRunPicker } from "./runpicker";
 import { createRunPoll, LATEST_POLL_MS } from "./runpoll";
 import type { DecodeChannel, DecodedFrame, PointSession, VariableSession } from "./session";
 import {
@@ -166,6 +167,7 @@ import {
   channelHandshake,
   compositeField,
   createSessionRegistry,
+  type SessionRole,
   type StreamMessage,
   sessionCoverage,
   sessionOffsetForLead,
@@ -177,18 +179,18 @@ import { createSourceBar } from "./sourcebar";
 import { createStats } from "./stats";
 import { createTimelineView } from "./timelineview";
 import {
-  anyGrid,
   DEFAULT_TERRAIN_EXAGGERATION,
   DEFAULT_VARIABLE,
   type DerivedFireId,
   FIRE_FIELD_ANCHOR,
-  legacyModelUrl,
   livePathname,
   parseBackendFromSearch,
   parseCameraFromHash,
   parseCaseFromLocation,
+  parseCompareFromSearch,
   parseModelFromLocation,
   parseResolutionFromSearch,
+  parseRunFromSearch,
   parseSceneFromSearch,
   parseTimeFromSearch,
   type SceneState,
@@ -197,12 +199,15 @@ import {
   SETUP_DEFAULT_LINES,
   searchForLiveModel,
   searchNamesTerrain,
+  searchWithCompare,
+  searchWithRun,
   searchWithScene,
 } from "./urlstate";
 import {
   compositionForPrimary,
   compositionPrimary,
   parseView,
+  resolveComposition,
   searchForView,
   type ViewComposition,
   type ViewState,
@@ -210,15 +215,13 @@ import {
 } from "./viewstate";
 
 // Rewrite the static shell into the detected locale and appearance before
-// anything renders, once the locale's dictionary is in (`i18n.ts`).
-await localeReady;
-applyStaticMessages();
-applyTheme();
+// anything renders, once the locale's dictionary is in (`i18n.ts`). The
+// head follows the view and is written once there is one to name.
+await bootPage();
 
 /** What the page has loaded and is showing (`pagestate.ts`). Fields whose
  * first value needs more of the page than exists here are set where that
- * is ready: the model after the legacy URL rewrite, the case beside it, and
- * the primary bundle once the view is parsed. */
+ * is ready: the case, and the primary bundle once the view is parsed. */
 const page: PageState = {
   playbackFps: DEFAULT_FPS,
   appliedBasemapStyle: buildBasemapStyle(),
@@ -233,6 +236,7 @@ const page: PageState = {
   selectedModelId: parseModelFromLocation(window.location.pathname, window.location.search),
   selectedVariableId: DEFAULT_VARIABLE,
   requestedCaseId: null,
+  requestedRun: parseRunFromSearch(window.location.search),
   activeCase: null,
   activeCaseParts: null,
   activeSession: null,
@@ -240,7 +244,6 @@ const page: PageState = {
   activeFrameIndex: null,
   requestedFrameIndex: null,
   timeline: { long: false, ticks: [], segments: [] },
-  initializeSequence: 0,
   generation: 0,
   playing: false,
   ready: false,
@@ -248,12 +251,16 @@ const page: PageState = {
   resume: null,
 };
 
+/** The run lifetime (`scope.ts`): each `initialize` begins a run, and work
+ * that began in an older one drops its result. */
+const runs = createRunLifetime();
+
 const MP4_SIZE_KEY = "xue-mp4-size";
 const EXPORT_FORMAT_KEY = "xue-export-format";
 const EXPORT_FPS_KEY = "xue-export-fps";
-/** Pre-manifest placeholder frame count: the GFS 240-hour axis
- * (121 hourly frames, then 40 three-hourly). */
-const FRAME_COUNT = 161;
+/** Pre-manifest placeholder frame count: the GFS axis
+ * (121 hourly frames, then 88 three-hourly). */
+const FRAME_COUNT = 209;
 
 /** The primary axis and its readouts (`frameaxis.ts`). */
 const frameAxisControl = createFrameAxis({
@@ -347,8 +354,17 @@ const frameSelection = createFrameSelection({
     return windState;
   },
   ensureWindGrid: (session) => ensureWindGrid(session),
-  scheduleLabels: (frame, force) => scheduleLabels(frame, force),
-  clearLabels: () => clearLabels(),
+  scheduleLabels: (slot, frame, force) => {
+    if (slot === slots.lines) scheduleLabels(frame, force);
+    else if (slot === compareLabelSlot()) {
+      compareLabels.applyLabelInk();
+      compareLabels.scheduleLabels(frame, force);
+    }
+  },
+  clearLabels: (slot) => {
+    if (slot === slots.lines) clearLabels();
+    else if (slot === compareLabelSlot()) compareLabels.clearLabels();
+  },
   syncPrecipPhase: (index) => syncPrecipPhase(index),
   get composite() {
     return composite;
@@ -438,6 +454,7 @@ function inkOverlays(darkGround: boolean): void {
 /** The contour and thickness labels, repainted with the basemap's names. */
 function inkLabels(): void {
   applyLabelInk();
+  compareLabels.applyLabelInk();
   thicknessLabels.applyInk();
 }
 
@@ -501,6 +518,19 @@ const locateControl = new GeolocateControl({
 });
 map.addControl(locateControl, "top-right");
 locateControl._container.classList.add("locate-control");
+
+// Under the locate button, the place search (placesearch.ts): its module
+// and names load on the first press. A chosen place is pinned as the
+// located position is, so its data opens where the camera lands.
+map.addControl(
+  new PlaceSearchControl({
+    onPlace: (longitude, latitude) => {
+      closeStationCard();
+      if (!imageryMode()) setProbe(longitude, latitude);
+    },
+  }),
+  "top-right",
+);
 
 /** MapLibre names the button from the map's UI strings, at setup and again
  * when the position fails, so the strings follow the page's language and
@@ -662,6 +692,7 @@ const runTime = required<HTMLElement>("run-time");
 const forecastLead = required<HTMLOutputElement>("forecast-hour");
 const leadLabel = required<HTMLElement>("lead-label");
 const runTimeLabel = required<HTMLElement>("run-time-label");
+const runTrigger = required<HTMLButtonElement>("run-trigger");
 const validTimeLabel = required<HTMLElement>("valid-time-label");
 const loadStatus = required<HTMLElement>("load-status");
 const tickMarks = required<HTMLElement>("tick-marks");
@@ -814,6 +845,29 @@ const sourceBar = createSourceBar({
   page,
   switchModel: (modelId) => switchModel(modelId),
 });
+/** The dataset sheet's swipe presses: one beside each other forecast's row,
+ * setting that model's live run beside the view (`swipeview.ts`), and on
+ * the model that is B already, pressed, closing the comparison. A press
+ * cannot sit inside the row's link, so the two share a row of their own. */
+const modelSwipeButtons = new Map<ForecastModelId, HTMLButtonElement>();
+for (const row of modelRows) {
+  const id = row.dataset.model as ForecastModelId;
+  if (!FORECAST_MODEL_IDS.includes(id) || FORECAST_MODELS[id].observation) continue;
+  const line = document.createElement("div");
+  line.className = "model-row";
+  row.replaceWith(line);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "swipe-button";
+  button.hidden = true;
+  button.addEventListener("click", () => {
+    modelSheetControl.close();
+    if (swipe.target()?.model === id) swipe.stop();
+    else swipe.start({ model: id, run: null });
+  });
+  line.append(row, button);
+  modelSwipeButtons.set(id, button);
+}
 
 /** The status line, the busy flags, the error card and the locks
  * (`loadstatus.ts`). Built before the controllers that are handed
@@ -931,6 +985,172 @@ const modelSheetControl = createSheet({
   initialFocus: (sheet) => sheet.querySelector<HTMLAnchorElement>('a[aria-current="true"]'),
 });
 
+// The source line under the title is the title's: it opens the same sheet.
+modelEyebrow.addEventListener("click", () => modelTrigger.click());
+
+// The swipe presses are offered as the sheet opens: on a view a comparison
+// can hold (a forecast or a radar window), beside every forecast but the
+// one on screen. Whether a model publishes the field on screen is known
+// only once its run is read; one that does not says so on its side.
+modelTrigger.addEventListener("click", () => {
+  const offered = swipe.offered();
+  const current = swipe.target()?.model ?? null;
+  for (const [id, button] of modelSwipeButtons) {
+    const pressed = id === current;
+    button.hidden = !offered || id === page.selectedModelId;
+    button.textContent = t(pressed ? "swipeActive" : "swipe");
+    button.setAttribute("aria-pressed", String(pressed));
+    button.setAttribute("aria-label", t(pressed ? "swipeExit" : "swipeWithAria", { name: FORECAST_MODELS[id].label }));
+  }
+});
+
+/** Whether the view on screen is a live forecast, whose cycle can be
+ * picked or set beside another run: not a case, a mosaic, an observation
+ * window or a record. */
+function runPickable(): boolean {
+  return (
+    !page.activeCase &&
+    page.requestedCaseId === null &&
+    !page.mosaic &&
+    !FORECAST_MODELS[page.selectedModelId].observation &&
+    !showingObservations() &&
+    !showingDailyRecord()
+  );
+}
+
+/** Whether the view on screen can be a side of a swipe comparison
+ * (`swipe.ts::swipeComparable`): a live forecast, or a live radar window,
+ * told by the fields its run publishes. A case, a mosaic and a record are
+ * fixed or several datasets already. */
+function swipePickable(): boolean {
+  if (page.activeCase || page.requestedCaseId !== null || page.mosaic || showingDailyRecord()) return false;
+  const info = FORECAST_MODELS[page.selectedModelId];
+  if (!info.observation) return runPickable();
+  return swipeComparable({
+    observation: true,
+    mosaic: info.mosaic === true,
+    bundles: page.manifest?.bundles.map((bundle) => bundle.variable) ?? [],
+  });
+}
+
+/** Where the view goes on `run` (null: the live run), for the run sheet's
+ * rows, which a new tab opens as links. */
+function runHref(run: string | null): string {
+  return `${window.location.pathname}${searchWithRun(window.location.search, run)}${window.location.hash}`;
+}
+
+/** The run picker: the stamp under the title, and the pinned cycle's poll
+ * (`runpicker.ts`). */
+const runPicker = createRunPicker({
+  page,
+  trigger: runTrigger,
+  state: required<HTMLElement>("run-state"),
+  sheet: required<HTMLElement>("run-sheet"),
+  heading: required<HTMLElement>("run-heading"),
+  list: required<HTMLElement>("run-list"),
+  notice: required<HTMLElement>("run-notice"),
+  pickable: () => runPickable(),
+  modelLabel: () => FORECAST_MODELS[page.selectedModelId].label,
+  runHref,
+  reopen: () => reopenAtPlayhead(),
+  syncUrl: () => syncUrl(),
+  canCompare: () => swipe.offered(),
+  compare: (run) => swipe.start({ model: page.selectedModelId, run }),
+});
+
+/** The swipe comparison (`swipeview.ts`): another run on the right of a
+ * split the viewer drags, opened from the run and model sheets or `?vs=`.
+ * Built before most of what it reads exists, so it reads through getters
+ * and arrows. */
+const swipe = createSwipe({
+  page,
+  runs,
+  map,
+  slider,
+  get sessionRegistry() {
+    return sessionRegistry;
+  },
+  pickTier: (variableId, run, shown) => {
+    const descriptor = run.bundles.find((bundle) => bundle.variable === variableId);
+    return descriptor ? pickSessionTier(variableId, descriptor, run, "primary", shown) : null;
+  },
+  disposeSession: (session) => disposeSession(session),
+  elements: {
+    handle: required<HTMLElement>("swipe-handle"),
+    knob: required<HTMLElement>("swipe-knob"),
+    tagA: required<HTMLElement>("swipe-tag-a"),
+    tagB: required<HTMLElement>("swipe-tag-b"),
+    chip: required<HTMLElement>("swipe-chip"),
+    chipLabel: required<HTMLElement>("swipe-chip-label"),
+    chipExit: required<HTMLButtonElement>("swipe-exit"),
+    track: required<HTMLElement>("track-compare"),
+    trackBand: required<HTMLElement>("track-compare-band"),
+    trackBefore: required<HTMLElement>("track-compare-before"),
+    trackAfter: required<HTMLElement>("track-compare-after"),
+    trackLabel: required<HTMLElement>("track-compare-label"),
+    slider,
+  },
+  initial: parseCompareFromSearch(window.location.search),
+  pickable: () => swipePickable(),
+  primaryLayers: () => [
+    slots.fill.layer,
+    slots.lines.layer,
+    ...phaseSlots().map((slot) => slot.layer),
+    precipPhase.frostLayer,
+    ...Object.values(composite.layers).map((derived) => derived.layer),
+    ...Object.values(fireDerived.layers).map((derived) => derived.layer),
+    thickness.layer.layer,
+    ...(windState.layer ? [windState.layer] : []),
+  ],
+  anchorFor: (id) => (isPressureBundle(id) ? FORECAST_ANCHOR_LAYER : FIELD_ANCHOR_LAYER),
+  showError: (message) => showError(message),
+  syncUrl: () => syncUrl(),
+  say: (title, line) => runPicker.say(title, line),
+  configureLayer: (slot, session) => {
+    // B is drawn the way A's own slot is, but A's totals palette is A's.
+    const palette = totalsState.palette;
+    configureSlotLayer(slot, session, false);
+    totalsState.palette = palette;
+    // Nothing until B's first plane lands, as for any overlay.
+    slot.layer.setVisible(false);
+  },
+  detachSlot: (slot) => {
+    // B's labels go with either of its slots; the next frame traces them.
+    compareLabels.clearLabels();
+    detachSlot(slot);
+  },
+  labelsMoved: () => {
+    contourLabelsControl.reclip();
+    compareLabels.reclip();
+  },
+  sessionOpened: (session) => {
+    requestProbeSeries(session);
+    scheduleProbeRender();
+  },
+  linesWanted: () => (view.field !== null && slots.lines !== primarySlot() ? view.lines : null),
+  configureLines: (slot, session) => {
+    configureSlotLayer(slot, session, true);
+    slot.layer.setVisible(false);
+  },
+  refreshViewportTiles: () => refreshViewportTiles(),
+  sendPrefetchWindow: (index) => planeCache.sendPrefetchWindow(index),
+  trySelectOverlayFrame: (slot, index) => trySelectOverlayFrame(slot, index),
+  requestOverlayDecode: (slot, index) => requestOverlayDecode(slot, index),
+  frameValidTimes,
+  sessionValidTimes: (session) => memberAxis(session),
+  formatTime: (ms) => formatCompactDate(ms),
+});
+
+/** Open the run again with the playhead at the valid time it shows now:
+ * a republished run, another cycle picked, a pinned cycle given way. */
+function reopenAtPlayhead(): void {
+  if (page.metadata) {
+    const frame = page.activeFrameIndex ?? Number(slider.value);
+    page.resume = { validTime: frameValidTime(frame), atEnd: frame >= frameCount() - 1, playing: page.playing };
+  }
+  void initialize();
+}
+
 /** The sources sheet: the credit line's contents, one row per source, opened
  * from the trigger that stands in for the line where it does not fit. */
 createSheet({ trigger: creditsTrigger, sheet: creditsSheet });
@@ -994,6 +1214,12 @@ const memberAxes = new WeakMap<VariableSession, { validTimes: number[]; offsets:
  * latest frame not later than that valid time, held for one of its own
  * steps (`offsetNotLater`); null when it has none there. */
 function memberOffsetForFrame(session: VariableSession, index: number): number | null {
+  const axis = memberAxis(session);
+  return offsetNotLater(axis.validTimes, axis.offsets, frameValidTime(index), axis.cadenceMs);
+}
+
+/** A member session's axis (`memberAxes`), built on first use. */
+function memberAxis(session: VariableSession): { validTimes: number[]; offsets: number[]; cadenceMs: number } {
   let axis = memberAxes.get(session);
   if (!axis) {
     const time = session.metadata.time;
@@ -1004,7 +1230,22 @@ function memberOffsetForFrame(session: VariableSession, index: number): number |
     axis = { validTimes, offsets, cadenceMs: axisCadenceMs(validTimes, unit * 1000) };
     memberAxes.set(session, axis);
   }
-  return offsetNotLater(axis.validTimes, axis.offsets, frameValidTime(index), axis.cadenceMs);
+  return axis;
+}
+
+/** The swipe comparison's B frame for A's frame at `index`: held until B's
+ * own next frame (`swipe.ts::heldFrameIndex`), so a forecast's widening
+ * steps leave no gaps, where a mosaic member is held for its shortest. */
+function swipeOffsetForFrame(session: VariableSession, index: number): number | null {
+  const axis = memberAxis(session);
+  const found = heldFrameIndex(axis.validTimes, frameValidTime(index), axis.cadenceMs);
+  return found === null ? null : (axis.offsets[found] ?? null);
+}
+
+/** A's frames as valid times (ms), the timeline's own axis. */
+function frameValidTimes(): number[] {
+  if (!page.metadata) return [];
+  return Array.from({ length: frameCount() }, (_, index) => frameValidTime(index));
 }
 
 /** A slot's frame offset for the primary's frame at `index`: a member
@@ -1013,6 +1254,7 @@ function slotOffsetForFrame(slot: RasterSlot, index: number): number | null {
   if (!slot.session) return null;
   // The ground has one frame, whatever the playhead says.
   if (slot === precipPhase.ground) return frameOffsets(slot.session.metadata.time)[0] ?? null;
+  if (slot.member && swipe.slots().includes(slot)) return swipeOffsetForFrame(slot.session, index);
   if (slot.member) return memberOffsetForFrame(slot.session, index);
   return sessionOffsetForLead(slot.session, frameLeadSeconds(index));
 }
@@ -1039,7 +1281,7 @@ function makeSlot(role: RasterSlot["role"], name: string = role): RasterSlot {
 
 /** The member slots holding a session. */
 function memberSlots(): RasterSlot[] {
-  if (!page.mosaic) return [];
+  if (!page.mosaic) return swipe.slots();
   const list: RasterSlot[] = [];
   for (const member of page.mosaic.members) {
     if (member.slot?.session) list.push(member.slot);
@@ -1056,6 +1298,7 @@ const slots: Record<"fill" | "lines", RasterSlot> = {
  * through getters and arrows. */
 const precipPhaseControl = createPrecipPhase({
   page,
+  runs,
   map,
   get view() {
     return view;
@@ -1070,7 +1313,7 @@ const precipPhaseControl = createPrecipPhase({
   setupOn: () => setupOn(),
   accumulationOn: (session) => accumulationOn(session),
   syncUrl,
-  loadSession: (id, sequence, role) => sessionRegistry.load(id, sequence, role),
+  loadSession: (id, run, role) => sessionRegistry.load(id, run, role),
   sendPrefetchWindow: (index) => planeCache.sendPrefetchWindow(index),
   detachSlot: (slot) => detachSlot(slot),
   configureSlotLayer,
@@ -1134,25 +1377,6 @@ const volumeState: VolumeState = {
   tool: null,
   overlay: { session: null, wantedKeys: new Set(), shownKeys: [] },
 };
-// An old link (`/?model=ecmwf&type=wind`) is moved to its dataset's path
-// before anything reads the model (`i18n.ts` has placed the language and the
-// case by now).
-{
-  const legacy = legacyModelUrl(window.location.pathname, window.location.search);
-  if (legacy !== null) window.history.replaceState(null, "", `${legacy}${window.location.hash}`);
-}
-// Read again past the rewrite, which the page's first value came before.
-page.selectedModelId = parseModelFromLocation(window.location.pathname, window.location.search);
-/** The composition the manifest can actually serve. A slot the run does not
- * ship empties rather than errors — a showcase case carries only the layers
- * its event is about — and if that empties both, the dataset's own default
- * takes the primary slot. */
-function resolveComposition(view: ViewComposition, run: ForecastManifest, fallback: ForecastBundleId): ViewComposition {
-  const fill = view.fill !== null && hasBundle(run, view.fill) ? view.fill : null;
-  const lines = view.lines !== null && hasBundle(run, view.lines) ? view.lines : null;
-  if (fill === null && lines === null) return compositionForPrimary(fallback, null);
-  return { fill, lines };
-}
 page.requestedCaseId = parseCaseFromLocation(window.location.pathname, window.location.search);
 /** Which channel a session reads its bundle through. `zarr` — the default
  * — is the Zarr store a run publishes, for the bundles that have one, and
@@ -1175,9 +1399,6 @@ function primaryResolutionPreference(variableId: string): ResolutionPreference {
   if (resolutionPreference !== "auto") return resolutionPreference;
   return variableId === "prate" && view.accumulation !== null ? "full" : "auto";
 }
-/** A case's own default layer applies on the first load only; after that the
- * viewer keeps whatever the visitor picked, even across a retry. */
-let caseDefaultApplied = false;
 /** The embed API (`embed.ts`), installed once the map has loaded. */
 let embedHub: EmbedHub | null = null;
 
@@ -1193,6 +1414,35 @@ const { resetPreloadCard, buildPreloadSegments, updateDownloadProgress } = creat
   preloadState,
 });
 
+/** The rung of a bundle the view would open now in a role: the view's
+ * pixels say which tier it could show, the cell budget which tier a frame
+ * can afford. Given the rung a session already holds (`shown`, null for the
+ * full grid), it is weighed with the dead band a retier keeps. */
+function pickSessionTier(
+  variableId: ForecastBundleId,
+  descriptor: ForecastManifest["bundles"][number],
+  run: ForecastManifest,
+  role: SessionRole,
+  shown?: VariantDescriptor | null,
+): VariantDescriptor | null {
+  const viewBox = viewportBounds();
+  let budget = volumeBudget(
+    variableId,
+    bundleVariantBudget(descriptor, run.bundles, viewBox),
+    viewBox,
+    volumeState.focus,
+  );
+  if (role === "primary") budget = mosaicBudget(variableId, budget, page.mosaic?.members ?? null, viewBox);
+  const preference =
+    role === "overlay"
+      ? overlayResolutionPreference(resolutionPreference, budget?.fullGrid)
+      : primaryResolutionPreference(variableId);
+  const span = bundleLongitudeSpan(descriptor);
+  return shown === undefined
+    ? pickBundleVariant(descriptor.variants, neededGridWidth(), slowConnection(), preference, span, budget)
+    : settleBundleVariant(shown, descriptor.variants, neededGridWidth(), slowConnection(), preference, span, budget);
+}
+
 /** Every decode session the page holds and how one is opened (`sessions.ts`). */
 const sessionRegistry = createSessionRegistry({
   page,
@@ -1200,26 +1450,7 @@ const sessionRegistry = createSessionRegistry({
     return page.activeCase !== null;
   },
   dataBackend,
-  pickTier: (variableId, descriptor, run, role) => {
-    const viewBox = viewportBounds();
-    let budget = volumeBudget(
-      variableId,
-      bundleVariantBudget(descriptor, run.bundles, viewBox),
-      viewBox,
-      volumeState.focus,
-    );
-    if (role === "primary") budget = mosaicBudget(variableId, budget, page.mosaic?.members ?? null, viewBox);
-    return pickBundleVariant(
-      descriptor.variants,
-      neededGridWidth(),
-      slowConnection(),
-      role === "overlay"
-        ? overlayResolutionPreference(resolutionPreference, budget?.fullGrid)
-        : primaryResolutionPreference(variableId),
-      bundleLongitudeSpan(descriptor),
-      budget,
-    );
-  },
+  pickTier: pickSessionTier,
   zarrPayloadBudgetBytes,
   showError,
   status: (line, key, params) => say(line === "preload" ? preloadState : loadStatus, key, params),
@@ -1311,12 +1542,6 @@ function viewComposition(): ViewComposition {
 function setComposition(next: ViewComposition): void {
   view.field = next.fill;
   view.lines = next.lines;
-}
-
-function required<T extends HTMLElement>(id: string): T {
-  const element = document.getElementById(id);
-  if (!element) throw new Error(`missing element #${id}`);
-  return element as T;
 }
 
 /** A valid time, in the display zone — the browser's, or the pinned
@@ -1536,6 +1761,7 @@ const { updateTransport, restartCadence, setPlaybackFps, stopPlayback, startPlay
 
 const probePanelControl = createProbePanel({
   page,
+  runs,
   accumulationOn,
   frameLeads,
   map,
@@ -1590,6 +1816,12 @@ const probePanelControl = createProbePanel({
     return overlaysControl.riverCase;
   },
   probeSession: () => probeSession(),
+  compared: () => {
+    const compared = swipe.probeTarget();
+    return compared
+      ? { ...compared, offsetForFrame: (index: number) => swipeOffsetForFrame(compared.session, index) }
+      : null;
+  },
   memberProbeOffsets: (session) => memberProbeOffsets(session),
   onShown: (shown) => crossSection.probeShown(shown),
   syncUrl,
@@ -1657,6 +1889,7 @@ const crossSection = createCrossSectionShell({
 /** The radar volume's layer, overlay and tools (`volumeview.ts`). */
 const volumeView = createVolumeView({
   page,
+  runs,
   view,
   map,
   slider,
@@ -1800,6 +2033,7 @@ const exportSheetControl = createExportSheet({
   traceExportLabels,
   startPlayback,
   trySelectFrame,
+  compareSides: () => swipe.exportSides(),
 });
 const { setLoopExportEnabled, attachExportSheet } = exportSheetControl;
 
@@ -1810,7 +2044,7 @@ function traceExportLabels(index: number, weight: number): Promise<void> {
   const next = index + 1 < frameCount() ? index + 1 : index;
   const pair = frameSelection.linesFrames(index, next);
   const lines = pair ? contourLabelsControl.traceLabelsNow(pair.frame, pair.next, weight) : Promise.resolve();
-  return Promise.all([lines, thicknessLabels.settled()]).then(() => undefined);
+  return Promise.all([lines, compareLabels.traceShownNow(), thicknessLabels.settled()]).then(() => undefined);
 }
 
 /** Set the primary field, the overlays and the volume `weight` of the way
@@ -2435,6 +2669,9 @@ function syncUrl(): void {
   }
   // A dataset with no page of its own is named in the query on `/`.
   if (!page.activeCase) withScene = searchForLiveModel(withScene, page.selectedModelId);
+  // A pinned cycle is the live view's alone; a case pins its own.
+  withScene = searchWithRun(withScene, page.activeCase || page.requestedCaseId !== null ? null : page.requestedRun);
+  withScene = searchWithCompare(withScene, page.activeCase || page.requestedCaseId !== null ? null : swipe.target());
   const caseId = page.activeCase?.id ?? page.requestedCaseId;
   if (caseId !== null && !LANGUAGE_PATHS) {
     const params = new URLSearchParams(withScene);
@@ -2454,11 +2691,11 @@ function initializeChannel(
   channel: DecodeChannel,
   initMessage: unknown,
   transfer: Transferable[],
-  sequence: number,
+  run: Scope<RunEnd>,
   signal: AbortSignal,
 ): Promise<{ worker: DecodeChannel; metadata: BundleMetadata; tiles: TileGeometry | null }> {
   return channelHandshake(channel, initMessage, transfer, {
-    current: () => sequence === page.initializeSequence,
+    current: () => run.live,
     stream: handleStreamMessage,
     settle: (requestId) => decodeQueue.settle(requestId),
     signal,
@@ -2472,10 +2709,10 @@ function initializeChannel(
  * the temperature fill and the pressure lines on top of it both answer about
  * "variable 1". There is no global map from that number to a session, and
  * there must not be — the binding is the closure, one handler per channel. */
-function bindChannel(session: VariableSession, sequence: number): void {
+function bindChannel(session: VariableSession, run: Scope<RunEnd>): void {
   session.worker.onmessage = (event: MessageEvent) => {
     const message = event.data as Record<string, unknown>;
-    if (sequence !== page.initializeSequence) return;
+    if (!run.live) return;
     switch (message.type) {
       case "progress":
       case "resident":
@@ -2509,8 +2746,32 @@ const contourLabelsControl = createContourLabels({
   sessionCoverage,
   cachedFrame,
   contourStyleFor,
+  clip: (features) => swipe.clipLabels(features, "left"),
 });
 const { applyLabelInk, refreshLabels, scheduleLabels, clearLabels } = contourLabelsControl;
+/** The slot B's isobars are drawn in, while a swipe is open: its lines over
+ * its field, or its field itself where A's field is the lines. */
+function compareLabelSlot(): RasterSlot | null {
+  return swipe.linesSlot() ?? (slots.lines === primarySlot() ? swipe.slot() : null);
+}
+/** The isobars' values and centres on the swipe's other side, traced from
+ * B's lines as A's are from A's and held to the right of the split. */
+const compareLabels = createContourLabels({
+  page,
+  map,
+  slots: {
+    get lines() {
+      return compareLabelSlot() ?? { session: null, shownKey: null };
+    },
+  },
+  modelDomain,
+  sessionCoverage,
+  cachedFrame,
+  contourStyleFor,
+  idSuffix: "-compare",
+  overlay: () => swipe.linesSlot() !== null,
+  clip: (features) => swipe.clipLabels(features, "right"),
+});
 const thicknessLabels = createThicknessLabels({
   page,
   map,
@@ -2519,6 +2780,7 @@ const thicknessLabels = createThicknessLabels({
 
 const marksControl = createMarks({
   page,
+  runs,
   map,
   particlesToggle,
   levelRow,
@@ -2604,9 +2866,6 @@ const {
 /** Whether the link named imagery: a case's own picture then does not
  * override it. */
 const requestedImageryFromUrl = new URLSearchParams(window.location.search).has("gibs");
-/** Whether a case's picture was put up once already: re-entering the case
- * keeps what the viewer chose since. */
-let caseImageryApplied = false;
 
 const overlaysControl = createOverlays({
   page,
@@ -2710,6 +2969,8 @@ function ensureLayers(): void {
   for (const member of page.mosaic?.members ?? []) {
     if (member.slot && !map.getLayer(member.slot.layer.id)) map.addLayer(member.slot.layer, FIELD_ANCHOR_LAYER);
   }
+  const compared = swipe.pendingSlot();
+  if (compared && !map.getLayer(compared.layer.id)) map.addLayer(compared.layer, FIELD_ANCHOR_LAYER);
   // The session may have been presented before there was a map to draw on.
   applyPrecipPhase();
 }
@@ -2833,13 +3094,13 @@ function configureSlotLayer(slot: RasterSlot, session: VariableSession, overlay:
 /** Fast channel change: paint the variable's tiny first-frame poster
  * (half-resolution f000 plane) while the real stream loads. Best-effort —
  * any failure just means the map stays as it was until real data arrives. */
-async function showPoster(variableId: ForecastBundleId, sequence: number): Promise<void> {
+async function showPoster(variableId: ForecastBundleId, run: Scope<RunEnd>): Promise<void> {
   if (!page.manifest || !isPosterSupported()) return;
   const descriptor = page.manifest.bundles.find((bundle) => bundle.variable === variableId)?.poster;
   if (!descriptor) return;
   try {
     const plane = await fetchPoster(artifactUrl(descriptor.path, descriptor.crc32, page.manifestUrl), descriptor);
-    if (sequence !== page.initializeSequence || page.selectedVariableId !== variableId) return;
+    if (!run.live || page.selectedVariableId !== variableId) return;
     const slot = slotFor(variableId);
     // A real frame of this variable beat the poster to the screen.
     if (slot.displayedReal === variableId) return;
@@ -2924,7 +3185,7 @@ function syncTimeline(session: VariableSession): void {
   setLoopExportEnabled(!isStaticAxis());
 }
 
-/** An end label of the track: a lead time in whole hours, `+0H` to `+240H`. */
+/** An end label of the track: a lead time in whole hours, `+0H` to `+384H`. */
 function formatTrackEnd(leadSeconds: number): string {
   return `+${Math.round(leadSeconds / HOUR_SECONDS)}H`;
 }
@@ -2960,6 +3221,7 @@ function applyVariable(session: VariableSession): void {
   applyOverlays();
   applyVolumeOverlay();
   applyMosaicMembers();
+  swipe.apply();
   applyComposite();
   applyFireDerived();
   applyThickness();
@@ -2993,6 +3255,7 @@ function applyVariable(session: VariableSession): void {
 
 const reliefControl = createRelief({
   page,
+  runs,
   map,
   get sceneApplied() {
     return sceneApplied;
@@ -3009,6 +3272,7 @@ const { syncLapse, requestColumnFrame, acceptReliefPlane, acceptColumnPlane } = 
 
 const mosaicControl = createMosaic({
   page,
+  runs,
   map,
   slots,
   slider,
@@ -3017,13 +3281,7 @@ const mosaicControl = createMosaic({
   get probe() {
     return probePanelControl.probe;
   },
-  reopenForNewRun: () => {
-    if (page.metadata) {
-      const frame = page.activeFrameIndex ?? Number(slider.value);
-      page.resume = { validTime: frameValidTime(frame), atEnd: frame >= frameCount() - 1, playing: page.playing };
-    }
-    void initialize();
-  },
+  reopenForNewRun: () => reopenAtPlayhead(),
   sendPrefetchWindow: (index) => planeCache.sendPrefetchWindow(index),
   detachSlot: (slot) => detachSlot(slot),
   sameTier,
@@ -3070,7 +3328,7 @@ async function withBorrowedBundles(
   const borrowing = BORROWED_BUNDLES[model];
   if (!borrowing) return own;
   try {
-    const lender = await fetchRunManifest(dataBaseUrl(), borrowing.from, run);
+    const lender = await fetchRunFromItems(dataBaseUrl(), borrowing.from, run);
     return borrowBundles(own, lender.manifest, lender.manifestUrl, borrowing.wanted);
   } catch (error) {
     console.warn(`${model}: ${borrowing.from}.${run} not read:`, error instanceof Error ? error.message : error);
@@ -3102,17 +3360,17 @@ function applyOverlays(): void {
     return;
   }
   if (slot.session) detachSlot(slot);
-  const sequence = page.initializeSequence;
+  const scope = runs.current();
   sessionRegistry
-    .load(wanted, sequence, "overlay")
+    .load(wanted, scope, "overlay")
     .then((session) => {
-      if (sequence !== page.initializeSequence || !page.ready) return;
+      if (!scope.live || !page.ready) return;
       // The composition may have moved on while this loaded.
       if (view.field === null || view.lines !== wanted) return;
       attachOverlay(slot, session);
     })
     .catch((error: unknown) => {
-      if (sequence !== page.initializeSequence) return;
+      if (!scope.live) return;
       if (error instanceof DOMException && error.name === "AbortError") return;
       showError(error instanceof Error ? error.message : t("bundleLoadFailed"));
     });
@@ -3132,6 +3390,7 @@ function attachOverlay(slot: RasterSlot, session: VariableSession): void {
 
 const derivedControl = createDerived({
   page,
+  runs,
   thicknessLabels,
   map,
   slider,
@@ -3239,6 +3498,7 @@ async function activateComposition(
   // over it: only those change.
   if (setupOn() !== wasSetup) applySetupPalette();
   applyOverlays();
+  swipe.apply();
   applyFireDerived();
   applyThickness();
   applyComposite();
@@ -3258,10 +3518,10 @@ function applySetupPalette(): void {
   slotFor(session.id).layer.setPalette(scalarPalette(session));
 }
 
-/** Everything the run on screen leaves behind when another opens; `hold`
- * keeps the map's picture through the open (a case an embedding page steps
- * on to). */
-function teardown(hold: boolean): void {
+/** Everything a run leaves behind when the next opens (the page before the
+ * first run included); `hold` keeps the map's picture through the open (a
+ * case an embedding page steps on to). One cleanup, in this order. */
+runs.onEachEnd(({ hold }) => {
   decodeQueue.reset();
   planeCache.reset();
   frameSelection.forgetPacked();
@@ -3282,6 +3542,7 @@ function teardown(hold: boolean): void {
     slot.gridSource = null;
   }
   resetMosaic();
+  swipe.runEnded();
   resetPrecipPhase();
   windState.gridSource = null;
   windState.layer?.setVisible(false);
@@ -3302,145 +3563,62 @@ function teardown(hold: boolean): void {
   setTransportEnabled(false);
   setLoopExportEnabled(false);
   exportSheetControl.loopExport?.abort();
-}
+});
 
-/** Find the run to open — a showcase case, a mosaic's members or the live
- * pointer's — and settle the composition and the rail on it, naming the
- * primary in `page.selectedVariableId`. Null when a newer open overtook
- * this one. */
-async function openRun(sequence: number, frame: boolean): Promise<ForecastManifest | null> {
-  // Two ways in, one manifest contract. The live feed reads the mutable
-  // pointer for the current run; a showcase case reads the mutable catalog
-  // for its fixed historical one. Either way the manifest and everything
-  // below it are immutable and cached via ?v=<crc32>.
-  let loadedManifest: ForecastManifest;
-  if (page.requestedCaseId !== null) {
-    const catalog = await fetchCatalog(dataBaseUrl());
-    if (sequence !== page.initializeSequence) return null;
-    const found = catalog.cases.find((item) => item.id === page.requestedCaseId);
-    if (!found) throw new Error(t("showcaseCaseMissing", { id: page.requestedCaseId }));
-    page.activeCase = found;
-    page.activeCaseParts = caseParts(catalog.cases, found.id);
-    applyCaseZone(found);
-    page.selectedModelId = found.modelId;
-    // The case names the layer its event is about — a heat dome opens on
-    // temperature, not on the app's usual precipitation. Only an explicit
-    // ?type= overrides it.
-    if (!caseDefaultApplied && !requestedView.fieldRequested) {
-      setComposition(compositionForPrimary(found.defaultVariable, view.lines));
-    }
-    // Likewise the volume its view names (a cloud over the mountain), on
-    // the first entry alone.
-    if (!caseDefaultApplied) applyCaseVolume(found.view?.volume);
-    caseDefaultApplied = true;
-    document.body.classList.add("is-showcase");
-    updateCasePresentation(found);
-    void loadCaseRadar(found);
-    void loadCaseFire(found);
-    void loadCaseRiver(found);
-    void loadCaseContext(found);
-    // A case with a picture opens on it unless the link names one or a
-    // field (or the case was entered before); one without drops any it
-    // was handed.
-    if (!found.imagery) view.imagery = null;
-    else if (!requestedImageryFromUrl && !requestedView.fieldRequested && !caseImageryApplied) {
-      view.imagery = found.imagery.layer;
-    }
-    caseImageryApplied = true;
-    syncGibs();
-    refreshParticleInk();
-    syncImageryRail();
-    syncFillSuppressed();
-    // Frame the event before any byte lands, so the first painted plane
-    // arrives on the region it belongs to rather than on the world view.
-    applyCaseCamera(found, frame);
-    const loadedCase = await fetchCaseManifest(dataBaseUrl(), found);
-    if (sequence !== page.initializeSequence) return null;
-    loadedManifest = loadedCase.manifest;
-    page.manifestUrl = loadedCase.manifestUrl;
-    page.currentRun = found.run;
-  } else if (FORECAST_MODELS[page.selectedModelId].mosaic) {
-    // A view over several datasets: whichever members answer are opened,
-    // the finest-cadence one under the camera is the run below, and the rest
-    // follow it from slots of their own (applyMosaicMembers).
-    if (frame) frameModelRegion();
-    const members = await openMosaicMembers(page.selectedModelId);
-    if (sequence !== page.initializeSequence) return null;
-    const primary = mosaicPrimaryId(members);
-    if (primary === null) throw new Error(t("mosaicNoMembers"));
-    const lead = members.find((member) => member.id === primary)!;
-    loadedManifest = lead.manifest;
-    page.manifestUrl = lead.manifestUrl;
-    page.currentRun = lead.run;
-    page.currentManifestCrc = lead.manifestCrc;
-    page.mosaic = { members, primary };
-    applyMosaicBands();
-    updateModelPresentation();
-  } else {
-    // A regional model opened on a view showing little of it would paint
-    // nothing worth the name: frame its region first, the way a case is
-    // framed, but without holding the camera there.
-    if (frame) frameModelRegion();
-    const loaded = await fetchManifest(dataBaseUrl(), page.selectedModelId);
-    if (sequence !== page.initializeSequence) return null;
-    loadedManifest = await withBorrowedBundles(page.selectedModelId, loaded.manifest, loaded.latest.run);
-    if (sequence !== page.initializeSequence) return null;
-    page.manifestUrl = loaded.manifestUrl;
-    page.currentRun = loaded.latest.run;
-    page.currentManifestCrc = loaded.latest.manifestCrc32;
-  }
-  page.manifest = loadedManifest;
-  // The dataset is settled here (a case pins its own), so the timeline can
-  // be titled for what it actually shows.
-  applyDatasetWording();
-  // A case is a fixed past; the live storms and stations have no place
-  // over it.
-  void applyTcView();
-  applyStationView();
-  // The cycle is named in UTC wherever it is stamped (00Z is its name),
-  // whatever zone the valid times below read in. An observation window's
-  // runTime is only where it starts; its line is stamped with the newest
-  // frame once the session's axis is known (syncTimeline).
-  if (!showingObservations() && !showingDailyRecord()) stampField(formatStamp(loadedManifest.runTime, "UTC"));
-
-  // A slot this run does not ship empties; a case names its own default
-  // for when that leaves nothing, and a live run always carries its core
-  // set — the forecast pair, or the reflectivity on a radar mosaic, which
-  // is what a switch onto one opens.
-  if (!page.activeCase && !variableChosen) {
-    setComposition(compositionForPrimary(modelDefaultVariable(page.selectedModelId, DEFAULT_VARIABLE), view.lines));
-  }
-  setComposition(
-    resolveComposition(
-      viewComposition(),
-      loadedManifest,
-      page.activeCase?.defaultVariable ?? FORECAST_MODELS[page.selectedModelId].coreBundles?.[0] ?? DEFAULT_VARIABLE,
-    ),
-  );
-  page.selectedVariableId = compositionPrimary(viewComposition(), DEFAULT_VARIABLE);
-  // The rail for this run: the field section from what it ships and what
-  // is about to be on screen (a showcase case ships only the fields its
-  // event is about, so even the core can be missing), the pressure switch
-  // when it has a surface to chart, the derived tiles on their inputs.
-  for (const button of variableButtons()) {
-    if (button.dataset.group !== "pressure") continue;
-    button.hidden = !PRESSURE_BUNDLE_IDS.some((id) => hasBundle(loadedManifest, id));
-  }
-  syncFieldTiles(loadedManifest);
-  syncDerivedTiles(loadedManifest);
-  return loadedManifest;
-}
+/** How a run is found: a case, a mosaic or the live pointer (`runopen.ts`). */
+const { openRun } = createRunOpener({
+  page,
+  view,
+  requestedView,
+  requestedImageryFromUrl,
+  variableChosen: () => variableChosen,
+  fetchCatalog,
+  fetchCaseManifest,
+  openMosaicMembers,
+  fetchManifest: fetchLiveRun,
+  fetchPinnedRun: fetchRunFromItems,
+  pinnedRunDropped: (run, live) => runPicker.pinnedRunDropped(run, live),
+  withBorrowedBundles,
+  mosaicPrimaryId,
+  applyCaseZone,
+  setComposition,
+  viewComposition,
+  applyCaseVolume,
+  updateCasePresentation,
+  loadCaseRadar,
+  loadCaseFire,
+  loadCaseRiver,
+  loadCaseContext,
+  syncGibs,
+  refreshParticleInk,
+  syncImageryRail,
+  syncFillSuppressed,
+  applyCaseCamera,
+  frameModelRegion,
+  applyMosaicBands,
+  updateModelPresentation,
+  applyDatasetWording,
+  applyTcView,
+  applyStationView,
+  showingObservations,
+  showingDailyRecord,
+  stampField,
+  variableButtons,
+  syncFieldTiles,
+  syncDerivedTiles,
+});
 
 /** The primary session's lifecycle: the open, the field switch, the retier
  * (`primaryswitch.ts`). */
 const primarySwitch = createPrimarySwitch({
   page,
+  runs,
   sessionRegistry,
   loadStatus: loadStatusControl,
   linkedTime,
   initialFrameCount: FRAME_COUNT,
-  teardown,
   runOpening: () => {
+    runPicker.opening();
     updateModelPresentation();
     say(runTime, "awaitingData");
 
@@ -3462,13 +3640,19 @@ const primarySwitch = createPrimarySwitch({
   ensureLayers,
   commit: applyVariable,
   afterOpen: () => {
+    runPicker.opened();
+    swipe.opened();
     crossSection.runOpened();
     // A case is of its own place and time.
     if (page.activeCase) view.point = null;
     else if (linkedPoint) setProbe(linkedPoint[0], linkedPoint[1]);
     linkedPoint = null;
   },
-  runFailed: () => crossSection.runFailed(),
+  runFailed: () => {
+    runPicker.opened();
+    swipe.opened();
+    crossSection.runFailed();
+  },
   disposeSession,
   wantedTier: (session, descriptor) => {
     const viewBox = viewportBounds();
@@ -3635,6 +3819,8 @@ function switchModel(modelId: ForecastModelId): void {
   // switching tears the whole session state down and re-tunes, keeping the
   // currently selected variable.
   page.selectedModelId = modelId;
+  runPicker.modelChanged();
+  swipe.modelChanged();
   updateModelPresentation();
   sourceBar.sync();
   syncUrl();
@@ -3698,6 +3884,7 @@ function applyLocale(): void {
   peakLabels.syncLanguage();
   // The H/L letters on the pressure centers are the dictionary's.
   refreshLabels();
+  compareLabels.refreshLabels();
   renderTcSheet();
 }
 
@@ -3907,6 +4094,7 @@ map.on("moveend", () => {
   refreshViewportTiles();
   updateStatsReadout();
   refreshLabels();
+  compareLabels.refreshLabels();
   thicknessLabels.refresh();
   scheduleRetier();
   syncCompareLink();
@@ -3929,6 +4117,7 @@ volumeTile.addEventListener("click", () => setVolumeShown(volumeOverField(view) 
 /** The live pointer poll (`runpoll.ts`). */
 const runPoll = createRunPoll({
   page,
+  runs,
   slider,
   crossSection,
   sessionRegistry,
@@ -3936,6 +4125,7 @@ const runPoll = createRunPoll({
     return embedHub;
   },
   checkMosaicForNewRuns,
+  checkPinnedRun: () => runPicker.checkPinnedRun(),
   ensureProbeSessions,
   frameCount,
   frameValidTime,
@@ -3952,6 +4142,8 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) stopPlayback();
   else {
     void checkForNewRun();
+    // Before the map's load, which reads them first.
+    if (!page.mapStyleReady) return;
     void loadTc();
     void loadStations();
   }

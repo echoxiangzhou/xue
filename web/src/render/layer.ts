@@ -15,6 +15,7 @@ import { SITE_TEMPERATURE_GLSL } from "../derive/lapse";
 import type { LongitudeBand } from "../features/mosaic/mosaic";
 import type { PhaseField } from "../features/precipphase/precipphase";
 import { t } from "../ui/i18n/i18n";
+import { buildProgram, buildProgramInfo, uniformLocations } from "./glprogram";
 import {
   bindSurfaceTile,
   createLinearSampler,
@@ -274,6 +275,11 @@ uniform float u_nearest;
 // edge, wrapped, is within the width — so the band reads the same in
 // every copy of the world, the shader's and the grid's alike.
 uniform vec3 u_band;
+// A side of the screen the layer is clipped to (the swipe comparison): off
+// (x < 0.5), the left of the split (x < 1.5) or its right, the split at y in
+// drawing-buffer pixels. Two runs drawn on one map each keep their own side,
+// so a transparent cell on one side never shows the other run through it.
+uniform vec2 u_screen_clip;
 uniform vec4 u_contour;
 uniform vec4 u_contour_values;
 uniform float u_contour_value_count;
@@ -585,6 +591,7 @@ void main() {
   if (v < 0.0 || v > 1.0 || (u_wrap < 0.5 && (u < 0.0 || u > 1.0))) discard;
   if (outsideDomain(longitude, latitude)) discard;
   if (u_band.x > 0.5 && mod(longitude - u_band.y, 360.0) > u_band.z) discard;
+  if (u_screen_clip.x > 0.5 && (u_screen_clip.x < 1.5 ? gl_FragCoord.x > u_screen_clip.y : gl_FragCoord.x < u_screen_clip.y)) discard;
   // The coverage test runs on the wrapped coordinate. On a global grid the
   // half-cell before the antimeridian lands just past u = 1 (the cell center
   // is half a step east of 360 degrees) and the texture's own REPEAT resolves
@@ -846,6 +853,13 @@ export function gaussianWeights(sigma: number): number[] {
   return weights;
 }
 
+/** A side of a vertical split of the screen, at `x` CSS pixels from the
+ * map's left edge. */
+export interface ScreenClip {
+  x: number;
+  keep: "left" | "right";
+}
+
 /** What one frame is handed to the layer as: one plane of codes (two
  * channels interleaved for a vector field), or a composite's three guns as
  * the three planes the decoder produced. */
@@ -957,6 +971,8 @@ export class ForecastLayer implements CustomLayerInterface {
   private domain: LambertDomain | null = null;
   /** The longitudes the layer draws in, or null for all of them. */
   private band: LongitudeBand | null = null;
+  /** The side of the screen the layer draws in, or null for all of it. */
+  private screenClip: ScreenClip | null = null;
   private hasFrame = false;
   /** Hidden while no weather layer is on screen. */
   private visible = true;
@@ -1080,6 +1096,15 @@ export class ForecastLayer implements CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
+  /** Clip to one side of a vertical split of the screen — a swipe
+   * comparison's — or to none. */
+  setScreenClip(clip: ScreenClip | null): void {
+    const was = this.screenClip;
+    if (was === clip || (was && clip && was.x === clip.x && was.keep === clip.keep)) return;
+    this.screenClip = clip;
+    this.map?.triggerRepaint();
+  }
+
   onAdd(map: MaplibreMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
     if (!(gl instanceof WebGL2RenderingContext)) {
       this.onUnsupported(t("webglUnavailable"));
@@ -1102,11 +1127,9 @@ export class ForecastLayer implements CustomLayerInterface {
     this.uploadOrography();
     this.uploadColumn();
     this.program = null;
-    const smoothProgram = buildProgram(gl, SMOOTH_VERTEX_SHADER, SMOOTH_FRAGMENT_SHADER);
+    const smoothProgram = buildProgram(gl, SMOOTH_VERTEX_SHADER, SMOOTH_FRAGMENT_SHADER, POSITION_ATTRIBUTES);
     this.smoothProgram = smoothProgram;
-    for (const name of ["u_source", "u_size", "u_axis", "u_wrap", "u_cover", "u_radius", "u_weights"]) {
-      this.smoothUniforms[name] = gl.getUniformLocation(smoothProgram, name);
-    }
+    this.smoothUniforms = uniformLocations(gl, smoothProgram, SMOOTH_UNIFORM_NAMES);
 
     // The smoothing pass draws one quad; its clip space keeps the [0, 1]
     // part. (The map pass draws the meshes above.)
@@ -1603,16 +1626,13 @@ export class ForecastLayer implements CustomLayerInterface {
     const cached = this.surfacePrograms.get(key);
     if (cached) return cached;
     const defines = terrain ? ["XUE_TERRAIN"] : [];
-    const program = buildProgram(
+    const built = buildProgramInfo(
       gl,
       withDefines(surfaceVertexShader(projectionPrelude(args)), defines),
       withDefines(FRAGMENT_SHADER, defines),
+      [...MAP_UNIFORM_NAMES, ...PROJECTION_UNIFORM_NAMES, ...TERRAIN_UNIFORM_NAMES],
+      POSITION_ATTRIBUTES,
     );
-    const uniforms: Record<string, WebGLUniformLocation | null> = {};
-    for (const name of [...MAP_UNIFORM_NAMES, ...PROJECTION_UNIFORM_NAMES, ...TERRAIN_UNIFORM_NAMES]) {
-      uniforms[name] = gl.getUniformLocation(program, name);
-    }
-    const built = { program, uniforms };
     this.surfacePrograms.set(key, built);
     return built;
   }
@@ -1754,6 +1774,14 @@ export class ForecastLayer implements CustomLayerInterface {
     );
     setDomainUniforms(gl, this.uniforms, this.domain);
     gl.uniform3f(this.uniforms.u_band!, this.band ? 1 : 0, this.band?.start ?? 0, this.band?.width ?? 360);
+    const clip = this.screenClip;
+    // The split is in CSS pixels; gl_FragCoord counts the drawing buffer's.
+    const cssWidth = this.map?.getCanvas().clientWidth || gl.drawingBufferWidth;
+    gl.uniform2f(
+      this.uniforms.u_screen_clip!,
+      clip ? (clip.keep === "left" ? 1 : 2) : 0,
+      clip ? (clip.x * gl.drawingBufferWidth) / cssWidth : 0,
+    );
     const contours = this.contours;
     gl.uniform2f(this.uniforms.u_decode!, contours?.offset ?? 0, contours?.scale ?? 0);
     gl.uniform1f(this.uniforms.u_floor_nodata!, this.floorNoData ? 1 : 0);
@@ -1945,6 +1973,7 @@ const MAP_UNIFORM_NAMES = [
   "u_grid_table_box",
   "u_grid_table_cone",
   "u_band",
+  "u_screen_clip",
   "u_orog",
   "u_orog_grid",
   "u_orog_cone",
@@ -2032,28 +2061,9 @@ export function uploadMesh(
  * serves the map pass and the smoothing pass alike. */
 const POSITION_ATTRIBUTE = 0;
 
-function buildProgram(gl: WebGL2RenderingContext, vertexSource: string, fragmentSource: string): WebGLProgram {
-  const program = gl.createProgram();
-  for (const [kind, source] of [
-    [gl.VERTEX_SHADER, vertexSource],
-    [gl.FRAGMENT_SHADER, fragmentSource],
-  ] as const) {
-    const shader = gl.createShader(kind);
-    if (!shader) throw new Error("failed to create shader");
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      throw new Error(`shader compile failed: ${gl.getShaderInfoLog(shader) ?? "unknown"}`);
-    }
-    gl.attachShader(program, shader);
-  }
-  gl.bindAttribLocation(program, POSITION_ATTRIBUTE, "a_position");
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    throw new Error(`program link failed: ${gl.getProgramInfoLog(program) ?? "unknown"}`);
-  }
-  return program;
-}
+const POSITION_ATTRIBUTES = { a_position: POSITION_ATTRIBUTE };
+
+const SMOOTH_UNIFORM_NAMES = ["u_source", "u_size", "u_axis", "u_wrap", "u_cover", "u_radius", "u_weights"];
 
 /** MapLibre v4 passed a mat4 directly; v5 wraps it in projection data. */
 export function extractMatrix(args: unknown): Float32Array | number[] | null {

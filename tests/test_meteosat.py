@@ -18,6 +18,7 @@ window's slots are hourly while the store lists one every ten minutes.
 from __future__ import annotations
 
 import dataclasses
+import http.client
 import io
 import json
 import math
@@ -50,15 +51,17 @@ from tests._support import (
 from xuebuild import binconvert, observation
 from xuebuild.discover import bundle_input_ids, published_bundle_ids
 from xuebuild.errors import ConversionError, DownloadError
-from xuebuild.fetch import (
-    _fetch_satellite_run,
-    _satellite_run_is_complete,
-    latest_observation_slot,
+from xuebuild.fetch.geostationary import (
+    fetch_satellite_run,
     latest_satellite_slot,
-    resolve_run,
     satellite_grid,
-    window_summary,
+    satellite_run_is_complete,
 )
+from xuebuild.fetch.runs import (
+    latest_observation_slot,
+    resolve_run,
+)
+from xuebuild.fetch.shared import window_summary
 from xuebuild.manifest import validate_bin_manifest
 from xuebuild.model import GfsRun
 from xuebuild.quantize import PROFILES
@@ -71,6 +74,7 @@ from xuebuild.satellite.readers import (
     FCI_GRIDS,
     FCI_GROUPS,
     FCI_REFL_SCALE,
+    FCIRadianceCodes,
     FCIReader,
     brightness_temperature,
     elevation_angle,
@@ -463,6 +467,73 @@ class ClientTests(unittest.TestCase):
             )
         self.assertEqual([url for url, _ in calls].count(eumetsat.TOKEN_URL), 2)
         self.assertIsNone(eumetsat.retry_after_seconds(b"not json"))
+
+    def test_a_body_cut_short_or_a_token_request_timing_out_is_tried_again(self) -> None:
+        # No network: the opener plays the store, and each request takes the
+        # next answer in its queue.
+        class Response(io.BytesIO):
+            status = 200
+
+        class Truncated(Response):
+            def read(self, *args: object) -> bytes:
+                raise http.client.IncompleteRead(b"partial", 10816141)
+
+        token_answers: list[object] = []
+        file_answers: list[object] = []
+
+        def opener(request, timeout):  # noqa: ANN001
+            queue = token_answers if request.full_url == eumetsat.TOKEN_URL else file_answers
+            answer = queue.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        def token() -> Response:
+            return Response(json.dumps({"access_token": "tok", "expires_in": 3600}).encode())
+
+        token_answers[:] = [
+            TimeoutError("The read operation timed out"),
+            http.client.RemoteDisconnected("gone"),
+            token(),
+        ]
+        file_answers[:] = [Truncated(b""), Response(b"chunk bytes")]
+        waits: list[float] = []
+        environment = {"EUMETSAT_CONSUMER_KEY": "k", "EUMETSAT_CONSUMER_SECRET": "s"}
+        with (
+            mock.patch.dict(os.environ, environment),
+            mock.patch.object(eumetsat.time, "sleep", waits.append),
+        ):
+            body = eumetsat.download_bytes(
+                "https://api.eumetsat.int/data/download/x",
+                opener=opener,
+                tokens=eumetsat.TokenCache(),
+                sleep=waits.append,
+            )
+        self.assertEqual(body, b"chunk bytes")
+        self.assertEqual((token_answers, file_answers), ([], []))
+        # Two waits before the token, one before the second read of the file.
+        self.assertEqual(waits, [5.0, 10.0, 5.0])
+
+    def test_a_token_request_gives_up_after_its_attempts_and_a_refusal_at_once(self) -> None:
+        answers: list[object] = []
+        waits: list[float] = []
+
+        def opener(request, timeout):  # noqa: ANN001
+            raise answers.pop(0)
+
+        answers[:] = [TimeoutError("timed out")] * 3
+        with self.assertRaisesRegex(DownloadError, "token request failed: timed out"):
+            eumetsat.request_token("k", "s", opener=opener, sleep=waits.append)
+        self.assertEqual((answers, waits), ([], [5.0, 10.0]))
+
+        waits.clear()
+        answers[:] = [
+            urllib.error.HTTPError("u", 503, "unavailable", {}, io.BytesIO(b"")),
+            urllib.error.HTTPError("u", 401, "unauthorized", {}, io.BytesIO(b"")),
+        ]
+        with self.assertRaisesRegex(DownloadError, "refused the credentials: HTTP 401"):
+            eumetsat.request_token("k", "s", opener=opener, sleep=waits.append)
+        self.assertEqual((answers, waits), ([], [5.0]))
         self.assertEqual(eumetsat.retry_after_seconds(json.dumps({"message": {"retryAfter": 0}}).encode()), 0.0)
 
 
@@ -582,6 +653,93 @@ class GeometryTests(unittest.TestCase):
         self.assertAlmostEqual(float(temperature[0]), (effective - 0.364399999) / 0.999000013, places=9)
         self.assertGreater(float(temperature[0]), 291.0)
         self.assertLess(float(temperature[0]), 292.0)
+
+
+class WarmRangeTests(unittest.TestCase):
+    """IR 3.8's two gains, on the fixture's ir_38 attributes as GDAL prints
+    them and its Planck coefficients."""
+
+    ATTRIBUTES = "/data/ir_38/measured/effective_radiance#"
+    PLANCK = {
+        "constant_c1": 1.19104279e-05,
+        "constant_c2": 1.43877518,
+        "coefficient_a": 0.996699989,
+        "coefficient_b": 2.25839996,
+        "coefficient_wavenumber": 2644.3291,
+    }
+
+    def codes(self, **overrides: str | None) -> FCIRadianceCodes:
+        metadata = {
+            "valid_range": "{0,8191}",
+            "valid_cold_range": "{0,4095}",
+            "warm_scale_factor": "0.0242868159",
+            "warm_add_offset": "-94.6732788",
+        } | overrides
+        return FCIRadianceCodes.from_metadata(
+            {self.ATTRIBUTES + key: value for key, value in metadata.items() if value is not None},
+            "ir_38",
+            scale=0.00122879283,
+            offset=-0.250673741,
+            fill=65535,
+            name="chunk.nc",
+        )
+
+    def test_codes_above_the_cold_range_take_the_warm_gain(self) -> None:
+        codes = np.array([4095, 4096, 4111, 8191, 8192, 65535], dtype=np.uint16)
+        radiance, invalid = self.codes().radiance(codes)
+        np.testing.assert_array_equal(invalid, [False, False, False, False, True, True])
+        np.testing.assert_allclose(
+            radiance[:4],
+            [4095 * 0.00122879283 - 0.250673741, *(codes[1:4] * 0.0242868159 - 94.6732788)],
+            rtol=1e-12,
+        )
+        temperature = brightness_temperature(radiance[:4], self.PLANCK)
+        # The two gains meet at the cold range's top, and the fixture's
+        # two warm pixels (code 4111) read 355.83 K, not the 353.36 K of
+        # the cold gain carried past it.
+        np.testing.assert_allclose(temperature, [353.23, 353.39, 355.83, 496.32], atol=0.01)
+
+    def test_a_cold_range_that_is_the_whole_valid_range_is_one_gain(self) -> None:
+        # Every other channel of the fixture: the cold range is the valid
+        # range and the warm gain an identity, which must not be applied.
+        for overrides in (
+            {"valid_range": "{0,4095}", "warm_scale_factor": "1", "warm_add_offset": "0"},
+            {"valid_range": "{0,4095}", "valid_cold_range": None, "warm_scale_factor": None, "warm_add_offset": None},
+        ):
+            with self.subTest(overrides=overrides):
+                radiance, invalid = self.codes(**overrides).radiance(np.array([4095, 4096], dtype=np.uint16))
+                np.testing.assert_array_equal(invalid, [False, True])
+                self.assertAlmostEqual(float(radiance[0]), 4095 * 0.00122879283 - 0.250673741, places=9)
+
+    def test_a_warm_range_without_its_warm_calibration_is_refused(self) -> None:
+        for overrides, reason in (
+            ({"warm_add_offset": None}, "no warm calibration"),
+            ({"warm_scale_factor": "0"}, "unusable warm calibration"),
+        ):
+            with self.subTest(overrides=overrides), self.assertRaisesRegex(ConversionError, reason):
+                self.codes(**overrides)
+
+
+@requires_hdf5plugin
+class WarmStripTests(TempRoot, unittest.TestCase):
+    """The fixture chunk's ir_38 holds two codes above its cold range, 4111
+    each, and nothing else above 749: its strip holds those two cells
+    above 300 K, at the warm gain's temperature."""
+
+    root_prefix = "xue-fci-warm-"
+
+    def test_the_ir38_strip_reads_its_warm_codes_at_their_own_gain(self) -> None:
+        reader = FCIReader()
+        environment = hdf5_plugin_environment()
+        channel = METEOSAT.channel("ir039")
+        constants = reader.calibration(CHUNK, channel, environment)
+        vrt = reader.write_strip(CHUNK, channel, constants, self.root / "ir039" / "0020.vrt", environment)
+        self.assertIn("<Offset>300.0</Offset>", vrt.read_text(encoding="utf-8"))
+        strip = np.fromfile(vrt.with_suffix(".bin"), dtype="<i2")
+        kelvin = strip[strip != -32767] * FCI_BT_SCALE + 300.0
+        warm = brightness_temperature(np.array([4111 * 0.0242868159 - 94.6732788]), constants)[0]
+        np.testing.assert_allclose(np.sort(kelvin)[-2:], [warm, warm], atol=FCI_BT_SCALE)
+        self.assertLess(float(np.sort(kelvin)[-3]), 300.0)
 
 
 @requires_hdf5plugin
@@ -792,8 +950,8 @@ class ListingTests(unittest.TestCase):
             # Two whole hours and the one in progress; a day the same way.
             self.assertEqual(run.id, "2026091711")
             self.assertEqual(resolve_run("latest", hours=SPEC.window_hours, now=now, model="meteosat").id, "2026091614")
-            self.assertTrue(_satellite_run_is_complete(SPEC, GfsRun(SLOT_1200), 1, now=now))
-            self.assertFalse(_satellite_run_is_complete(SPEC, GfsRun(SLOT_1200), 2, now=now))
+            self.assertTrue(satellite_run_is_complete(SPEC, GfsRun(SLOT_1200), 1, now=now))
+            self.assertFalse(satellite_run_is_complete(SPEC, GfsRun(SLOT_1200), 2, now=now))
         with self.assertRaisesRegex(DownloadError, "Meteosat-12 lists no complete ir104 slot"):
             satellite_fetch.latest_slot(
                 METEOSAT, IR104, now=DAY + timedelta(days=3), fetch=self.listing, cadence_seconds=3600
@@ -1012,7 +1170,7 @@ class FetchTests(TempRoot, unittest.TestCase):
 
     @requires_shachen
     def test_the_source_fetch_writes_hourly_series_and_a_fetch_record(self) -> None:
-        written = _fetch_satellite_run(
+        written = fetch_satellite_run(
             SPEC,
             GfsRun(SLOT_1200),
             1,
@@ -1081,7 +1239,7 @@ class ConversionTests(ClassTempRoot, unittest.TestCase):
         patcher = mock.patch.object(FCIReader, "needed_chunks", lambda self, platform: {20})
         patcher.start()
         cls.addClassCleanup(patcher.stop)
-        _fetch_satellite_run(
+        fetch_satellite_run(
             SPEC,
             GfsRun(SLOT_1200),
             1,

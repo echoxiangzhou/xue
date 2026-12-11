@@ -1,22 +1,20 @@
 //! The data API as a native HTTP server (`xue-api-server`), for a self-hosted
 //! origin behind a Cloudflare Tunnel.
 //!
-//! Same routes and answers as the Worker (`route.rs`), read from the public
-//! origin over HTTP (`Data::from_origin`) instead of an R2 binding, so a
-//! request that misses every cache costs this machine's CPU and never a
-//! metered read. Two differences in framing:
+//! The routes (`route.rs`) read from the public origin over HTTP
+//! (`Data::from_origin`), so a request that misses every cache costs this
+//! machine's CPU and never a metered read. Around them:
 //!
-//! * A response cache in place of `caches.default`: a `200` is kept for its
-//!   `max-age`, and a hit is answered with the *remaining* lifetime, so the
-//!   Cloudflare edge in front never holds an answer longer than the Worker's
-//!   would have been held.
+//! * A response cache: a `200` is kept for its `max-age`, and a hit is
+//!   answered with the *remaining* lifetime, so the Cloudflare edge in front
+//!   never holds an answer past the lifetime the router gave it.
 //! * A cap on requests being computed at once. Above it the server answers
 //!   `503 overloaded` with `Retry-After` straight away; a retry is likely to
 //!   find the answer cached at the edge or here.
 //!
 //! The runtime is one thread: the handlers, the immutable-object cache
-//! (`cache.rs`) and the generated contract (`docs.rs`) are thread-local, as in
-//! an isolate, and a 1-vCPU origin gains nothing from more.
+//! (`cache.rs`) and the generated contract (`docs.rs`) are thread-local, and
+//! a 1-vCPU origin gains nothing from more.
 //!
 //! Under systemd it reports readiness and pings the watchdog (`watchdog`).
 //! Configuration is the environment: `XUE_API_LISTEN` (default
@@ -35,6 +33,10 @@
 //! `XUE_API_CLIENT_HEADER` with `XUE_API_INFLIGHT_PER_CLIENT` (default 0, off)
 //! caps the requests computed at once per value of a header the proxy sets,
 //! above which that client alone gets `503 overloaded`.
+//!
+//! `XUE_API_PLACES_UPSTREAM` (default unset) is the base URL of a place-name
+//! service on the same machine, which `/v1/places/search` forwards to
+//! (`places.rs`); unset, that route answers `404 not_found`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -56,12 +58,24 @@ use tokio::net::TcpListener;
 use crate::bucket::Data;
 use crate::error::HttpError;
 use crate::reply::{self, Reply};
-use crate::{docs, metrics, route};
+use crate::{docs, metrics, places, route};
 
 const DEFAULT_ORIGIN: &str = "https://dataset.ringsaturn.me/xue/";
 
-/// The Swagger UI the Worker serves from `public/`, compiled in so the binary
-/// is the whole deployment.
+/// How long one request may hold a computing slot. Each origin read has its
+/// own 20 s timeout, but a request makes many reads one after another, so
+/// without a deadline of its own a few slow requests could keep every slot
+/// for minutes. Cloudflare gives up on an origin after 100 s, so an answer
+/// later than this would reach nobody anyway.
+const REQUEST_DEADLINE: Duration = Duration::from_secs(60);
+
+/// What one response-cache entry costs beyond its body and key: the map and
+/// queue slots, the `Held` and its headers' allocations. An estimate, set
+/// high so many small entries cannot outgrow `XUE_API_CACHE_MB`.
+const ENTRY_OVERHEAD: usize = 256;
+
+/// The Swagger UI under `public/`, compiled in so the binary is the whole
+/// deployment.
 const ASSETS: &[(&str, &str, &[u8])] = &[
     (
         "/",
@@ -113,6 +127,7 @@ pub struct Config {
     require_header: Option<(HeaderName, HeaderValue)>,
     client_header: Option<HeaderName>,
     inflight_per_client: usize,
+    places_upstream: Option<String>,
 }
 
 /// `name: value` of `XUE_API_REQUIRE_HEADER`.
@@ -177,6 +192,7 @@ impl Config {
                 .transpose()?,
             client_header,
             inflight_per_client,
+            places_upstream: var("XUE_API_PLACES_UPSTREAM"),
         })
     }
 }
@@ -189,9 +205,21 @@ struct Held {
     expires: Instant,
 }
 
+impl Held {
+    /// What holding this under `key` costs against the budget: the body, the
+    /// key twice (the map's and the eviction queue's copy), the headers and
+    /// [`ENTRY_OVERHEAD`]. The key is the request target as sent, so a client
+    /// controls its length and how many distinct ones there are; counting
+    /// only bodies let many small answers outgrow the budget.
+    fn cost(&self, key: &str) -> usize {
+        let headers: usize = self.headers.iter().map(|(_, value)| value.len()).sum();
+        self.body.len() + 2 * key.len() + headers + ENTRY_OVERHEAD
+    }
+}
+
 /// The response cache, keyed by path and query as sent, evicted oldest
 /// first. Answers are small (a point is a few KB), so insertion order is as
-/// good as recency here.
+/// good as recency here. `bytes` is the sum of the entries' [`Held::cost`].
 struct Responses {
     map: HashMap<String, Held>,
     order: VecDeque<String>,
@@ -215,7 +243,7 @@ impl Responses {
 
     fn remove(&mut self, key: &str) {
         if let Some(held) = self.map.remove(key) {
-            self.bytes -= held.body.len();
+            self.bytes -= held.cost(key);
             if let Some(position) = self.order.iter().position(|held| held == key) {
                 self.order.remove(position);
             }
@@ -223,11 +251,12 @@ impl Responses {
     }
 
     fn put(&mut self, key: String, held: Held) {
-        if held.body.len() > self.limit / 8 {
+        let cost = held.cost(&key);
+        if cost > self.limit / 8 {
             return;
         }
         self.remove(&key);
-        self.bytes += held.body.len();
+        self.bytes += cost;
         self.order.push_back(key.clone());
         self.map.insert(key, held);
         while self.bytes > self.limit {
@@ -235,7 +264,7 @@ impl Responses {
                 break;
             };
             if let Some(evicted) = self.map.remove(&oldest) {
-                self.bytes -= evicted.body.len();
+                self.bytes -= evicted.cost(&oldest);
             }
         }
     }
@@ -282,6 +311,9 @@ struct State {
     rate: Option<RefCell<Bucket>>,
     require_header: Option<(HeaderName, HeaderValue)>,
     client_header: Option<HeaderName>,
+    /// The place-name service `/v1/places/search` forwards to, and the
+    /// client that asks it.
+    places: Option<(reqwest::Client, String)>,
 }
 
 /// Requests being computed: at most `limit` at once, and at most
@@ -470,6 +502,17 @@ async fn serve_routes(
     data: Data,
     routes: Option<Box<dyn Routes>>,
 ) -> Result<(), String> {
+    let places = match config.places_upstream {
+        Some(upstream) => {
+            let client = reqwest::Client::builder()
+                .user_agent(concat!("xue-api/", env!("CARGO_PKG_VERSION")))
+                .connect_timeout(places::TIMEOUT)
+                .build()
+                .map_err(|error| error.to_string())?;
+            Some((client, upstream))
+        }
+        None => None,
+    };
     let state = Rc::new(State {
         data,
         routes,
@@ -479,6 +522,7 @@ async fn serve_routes(
             .then(|| RefCell::new(Bucket::new(config.rate_per_minute))),
         require_header: config.require_header,
         client_header: config.client_header,
+        places,
 
         responses: RefCell::new(Responses {
             map: HashMap::new(),
@@ -795,9 +839,18 @@ async fn handle(
             return Ok((hyper_response(reply), "hit"));
         }
     }
+    if path == places::ROUTE && state.places.is_none() {
+        return Err(HttpError::new(
+            404,
+            "not_found",
+            "this origin has no place search",
+        ));
+    }
     // Only computing a response holds a slot or draws on the rate; cache hits
     // and assets never wait behind a slow upstream.
-    if let (Some(rate), true) = (&state.rate, path != "/health") {
+    // A place search is a millisecond lookup on this machine, asked as the
+    // reader types: it would spend a budget sized for decoding data.
+    if let (Some(rate), true) = (&state.rate, path != "/health" && path != places::ROUTE) {
         if let Err(seconds) = rate.borrow_mut().take(Instant::now()) {
             return Err(HttpError::new(
                 429,
@@ -808,14 +861,47 @@ async fn handle(
         }
     }
     let slot = Slot::take(&state.slots, client)?;
-    let answer = match state
-        .routes
-        .as_ref()
-        .filter(|routes| routes.route(path).is_some())
-    {
-        Some(routes) => routes.answer(path, &url, &state.data, now_ms()).await,
-        None => route::dispatch(path, &url, &state.data, now_ms()).await,
+    if let (places::ROUTE, Some((http, upstream))) = (path, &state.places) {
+        let forwarded = places::forward(http, upstream, &url).await;
+        drop(slot);
+        let forwarded = forwarded?;
+        // A JSON `200` is cached like any answer: a result changes only
+        // with the service's data. Anything else goes back as it came.
+        if forwarded.status != 200 || !forwarded.content_type.starts_with("application/json") {
+            let reply = reply::body(
+                forwarded.body,
+                &forwarded.content_type,
+                forwarded.status,
+                "no-store",
+                &[],
+            );
+            return Ok((hyper_response(reply), "upstream"));
+        }
+        let answer = route::Answer::bytes(forwarded.body, reply::JSON, "public, max-age=86400");
+        return Ok((store(state, target, cacheable, answer), "miss"));
+    }
+    let computing = async {
+        match state
+            .routes
+            .as_ref()
+            .filter(|routes| routes.route(path).is_some())
+        {
+            Some(routes) => routes.answer(path, &url, &state.data, now_ms()).await,
+            None => route::dispatch(path, &url, &state.data, now_ms()).await,
+        }
     };
+    let answer = tokio::time::timeout(REQUEST_DEADLINE, computing)
+        .await
+        .unwrap_or_else(|_| {
+            Err(HttpError::new(
+                504,
+                "upstream_timeout",
+                format!(
+                    "the answer took longer than {} s; ask for fewer variables or retry",
+                    REQUEST_DEADLINE.as_secs()
+                ),
+            ))
+        });
     drop(slot);
     let mut answer = answer?;
     if let (Some(routes), "/openapi.json" | "/v1/openapi.json") = (&state.routes, path) {
@@ -824,6 +910,12 @@ async fn handle(
             answer.body = docs::merge(&answer.body, &extra)?;
         }
     }
+    Ok((store(state, target, cacheable, answer), "miss"))
+}
+
+/// Frame a `200` answer, and keep it in the response cache for its
+/// `max-age` when its route is cacheable.
+fn store(state: &State, target: &str, cacheable: bool, answer: route::Answer) -> Response<Body> {
     let reply = reply::body(
         answer.body,
         answer.content_type,
@@ -844,7 +936,7 @@ async fn handle(
             );
         }
     }
-    Ok((hyper_response(reply), "miss"))
+    hyper_response(reply)
 }
 
 /// `max-age` of a `Cache-Control` the router wrote, when it allows caching.
@@ -890,8 +982,8 @@ fn error_reply(error: &HttpError) -> Reply {
     reply
 }
 
-/// An embedded asset, with the Workers assets server's trailing-slash
-/// handling for the docs directory (`/docs` → `/docs/`).
+/// An embedded asset, with a trailing-slash redirect for the docs directory
+/// (`/docs` → `/docs/`).
 fn asset(path: &str) -> Option<Response<Body>> {
     if path == "/docs" {
         let mut response = Response::new(Full::new(Bytes::new()));
@@ -948,6 +1040,51 @@ mod tests {
         assert_eq!(slots.inflight.get(), 2);
         assert_eq!(slots.clients.borrow()["a"], 1);
         let _a3 = Slot::take(&slots, Some("a")).unwrap();
+    }
+
+    fn held(body: &[u8]) -> Held {
+        Held {
+            body: Bytes::copy_from_slice(body),
+            content_type: reply::JSON,
+            headers: vec![("x-xue-run", "gfs.2026081506".to_owned())],
+            expires: Instant::now() + Duration::from_secs(60),
+        }
+    }
+
+    /// Distinct request targets with tiny bodies: counted by body alone they
+    /// would all fit, while their keys alone are several times the budget.
+    #[test]
+    fn many_small_entries_never_exceed_the_budget() {
+        let limit = 64 * 1024;
+        let mut responses = Responses {
+            map: HashMap::new(),
+            order: VecDeque::new(),
+            bytes: 0,
+            limit,
+        };
+        let padding = "x".repeat(200);
+        for index in 0..10_000 {
+            let key = format!("/v1/point?source=gfs&lat=35&lon=140&pad={padding}{index}");
+            responses.put(key, held(b"{}"));
+            assert!(responses.bytes <= limit, "{} > {limit}", responses.bytes);
+            let footprint: usize = responses
+                .map
+                .iter()
+                .map(|(key, held)| held.body.len() + 2 * key.len())
+                .sum();
+            assert!(footprint <= limit, "{footprint} > {limit}");
+        }
+        assert_eq!(responses.map.len(), responses.order.len());
+        assert!(!responses.map.is_empty());
+        let recount: usize = responses.map.iter().map(|(key, held)| held.cost(key)).sum();
+        assert_eq!(responses.bytes, recount);
+
+        // Replacing and expiring an entry give its whole cost back.
+        let key = responses.order.back().cloned().expect("an entry");
+        responses.put(key.clone(), held(b"{\"a\":1}"));
+        responses.remove(&key);
+        let recount: usize = responses.map.iter().map(|(key, held)| held.cost(key)).sum();
+        assert_eq!(responses.bytes, recount);
     }
 
     #[test]

@@ -65,13 +65,18 @@ Read `.claude/rules/encoder.md` and
      reach the shell from `web/src/data/registry.ts`: no TS table is edited for
      them.
 5. Frontend chart knowledge: `web/src/data/variables.ts` (one `VariableSpec`
-   row), `levels.ts` for a family member or a chart ceiling, a palette,
-   an i18n label in `web/src/ui/i18n/locales/en.ts` and the other ten locales;
+   row), `levels.ts` for a family member, a `CHARTS` row in `charts.ts` for
+   a new chart family (the type check fails without one: its ramp, legend
+   span and ticks; a new ramp goes into `palettes.ts::RAMPS`),
+   an i18n label in `web/src/ui/i18n/locales/en.ts` and every other locale
+   in that directory;
    `identity.ts` only when no existing rule reads the parameter block. A
    published bundle without a row fails `tests/web/registries.test.ts`;
    one meant to draw generically goes into its `GENERIC_BUNDLE_IDS`.
 6. `web/public/llms.txt` if what the model publishes changed. Check the STAC
-   prose in `xuebuild/stac.py` if a licence or provider changes.
+   prose in `xuebuild/stac_prose.json` if a licence or provider changes.
+   A variable or level that changes a specification (`docs/bundle.md`,
+   `docs/sources.md`) gets a dated entry in `CHANGELOG.md`.
 
 ## Verify and ship
 

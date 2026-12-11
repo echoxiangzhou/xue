@@ -14,7 +14,7 @@ PROFILE ?= balanced
 ROUND ?=
 RUN_DIR = $(MODEL).$(RUN)$(if $(ROUND),/$(ROUND))
 
-.PHONY: check help install lint fmt wasm schemas api-worker api-dev api-dev-cdn test test-rust test-e2e encoder-rust encoder-rust-test encoder-wheel encoder-py mvp serve
+.PHONY: check help install lint fmt wasm schemas test test-rust test-e2e encoder-rust-test encoder-wheel encoder-py mvp serve
 
 check: ## Verify Python / GDAL / node / wasm-pack versions
 	$(PYTHON) scripts/check_dependencies.py
@@ -46,20 +46,6 @@ wasm: ## Build the WASM decoder into web/src/wasm/
 schemas: ## Regenerate the shell's validators from docs/schemas/
 	node web/tooling/schemagen.ts
 
-# The data-API Worker build (rust/xue-worker), local only: production is
-# xue-api-server (docs/contribution/api-origin.md) and no Worker is deployed.
-# Its R2 binding is `remote: true`, so `api-dev` reads the real bucket;
-# `api-dev-cdn` reads the public origin instead, for a network that blocks
-# the remote-binding session.
-api-worker: ## Build the data-API Worker
-	cd rust/xue-worker && worker-build --release
-
-api-dev: ## Run the API Worker locally against the real bucket
-	cd rust/xue-worker && npx wrangler dev
-
-api-dev-cdn: ## Run the API Worker locally against the public origin
-	cd rust/xue-worker && npx wrangler dev --var DATA_SOURCE:cdn
-
 test: test-rust ## Rust, Python and web unit tests
 	$(PYTHON) -m unittest discover -s tests -p 'test_*.py' -v
 	npm run test:web
@@ -77,9 +63,6 @@ test-e2e: ## Playwright end-to-end tests
 # the `encoder` profile keeps it at opt-level 3 (see rust/Cargo.toml).
 ENCODER = cd rust && PKG_CONFIG_PATH="$$(gdal-config --prefix)/lib/pkgconfig" cargo
 ENCODER_ARGS = --profile encoder --features encoder
-
-encoder-rust: ## Build the native encoder from source
-	$(ENCODER) build $(ENCODER_ARGS) --bin xue-encode
 
 # The golden test demands the exact bytes the reference encoder just wrote.
 encoder-rust-test: ## Native encoder unit tests and byte-identity golden test

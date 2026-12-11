@@ -12,8 +12,10 @@ normative in [../tc.md](../tc.md), [../airport.md](../airport.md),
 
 ## Shared contract
 
-- **Pointer → index → payload.** `latest-<product>.json` (read no-cache) is
-  the only mutable object; it names an immutable
+- **Pointer → index → payload.** `latest-<product>.json` (read no-cache)
+  and the live Item `<product>/item.json` uploaded right after it are the
+  only mutable objects (the upload refuses a pointer without its Item and
+  Collection on disk); the pointer names an immutable
   `<product>.<issue>/index.json`. Airport and sounding issues are two
   objects: the index and one JSONL (one line per station, sorted by id)
   whose `offset` / `length` the index rows carry, so a browser reads one
@@ -66,9 +68,10 @@ normative in [../tc.md](../tc.md), [../airport.md](../airport.md),
   `pointproduct.shaped` (fire, aq and alerts; tc, sounding, airport and
   synop still check the shapes in `schema.py` too); the shell's checks are generated plain TypeScript
   (`make schemas`, `web/tooling/schemagen.ts` → `web/src/schema/generated/`,
-  held to a fresh run by `tests/web/schemagen.test.ts`), and a product's
+  held to a fresh run by `tests/web/schemagen.test.ts`; a schema the shell
+  never reads is listed in `SHELL_UNREAD` and gets no module), and a product's
   `schema.ts` runs its version gate, the generated check, then the same
-  invariants; the API worker reads the same goldens in its tests, and
+  invariants; the data API reads the same goldens in its tests, and
   each of its readers ties the fields and columns it takes by name to the
   committed schema (`include_str!`). Positional rows name their columns in
   a `columns` array (airport and alerts indexes, aq and synop stations
@@ -116,7 +119,7 @@ stay under a hundred requests a minute; the station table is refetched at
 most daily with `If-Modified-Since`. A value outside the contract's ranges
 is written null, not raised. `history.jsonl` holds each station's last 24 h
 of METARs and current TAF; each round merges new reports by (station, time),
-newest winning, drops what is older than 24 h, and removes stations whose
+newest kept, drops what is older than 24 h, and removes stations whose
 window empties. The pointer is withheld only when both METARs and TAFs
 failed. `AIRPORT_KEEP` rounds are kept.
 
@@ -139,7 +142,7 @@ failed. `AIRPORT_KEEP` rounds are kept.
   the time whole.
 - AMeDAS reads the agency's map-page JSON (no API, no SLA); the quality
   rule and the 16-point wind code come from that page's own script. Its
-  codes ride with the values under `station.QC_KEY` (not an element key)
+  codes are stored with the values under `station.QC_KEY` (not an element key)
   through the merge when `Network.quality_codes` is set; a line writes a
   `qc` column only where the codes say more than the values, and the next
   round reconstructs the omitted ones from the values.
@@ -205,7 +208,7 @@ index's per-gateway `watermark`. `bufr.py` decodes with `bufr_dump` (one
 `Sounding` per subset, `-32768` missing, nominal time from `<ddhhmm>`) and
 thins each ascent to the classical TEMP set (`THINNING_RATIO`, keeping the
 original count as `reported`); `derive.py` runs in a fixed operation order.
-Identity is the WMO number; one sounding survives per station-hour, by
+Identity is the WMO number; one sounding is kept per station-hour, by
 temperatures, then levels, then the latest (a correction). Most centres
 that still send TEMP send it in parts, or in halves with the lower one
 under `IUK`; the headings do not say which is which, so `content_part`
@@ -228,7 +231,8 @@ queue, which an hourly job does not keep.
 
 Marks (`web/src/products/tc/`, `web/src/products/stations/`) take no session, fetch nothing
 per frame and never gate the playhead; a showcase case hides them, and
-`main.ts` polls their pointers with the runs.
+`main.ts` polls them with the runs, each through its live Item's `index`
+asset, else its pointer (`data/pointerindex.ts`).
 
 - `products/stations/fetch.ts` resolves a 404 to null (a data root without the
   product costs nothing) and reads one station with
@@ -241,8 +245,8 @@ per frame and never gate the playhead; a showcase case hides them, and
   the ascent never reached 500 hPa.
 - Surface stations thin by `rank` (principal always, automatic from zoom
   5, gauges from 7) and are filled by their current temperature.
-- Active fires (`web/src/products/fire/`) are not stations but ride the same
-  switch and poll. They show the 24 h ending at the playhead, read per
+- Active fires (`web/src/products/fire/`) use the stations' switch
+  and poll. They show the 24 h ending at the playhead, read per
   sensor as one range over consecutive hour lines with a margin, so a
   playing run does not refetch; age colour and the after-playhead filter
   are expressions, and a clustered GeoJSON source keeps the world view
@@ -305,7 +309,7 @@ highest one under the pin is a chip only while the warnings are drawn.
   falls, and the phase at the ground by the temperatures under the cloud
   top: snow, a mixture under less than 500 m of air above freezing,
   freezing rain or ice pellets under a warm layer over a frozen surface.
-  These are conditions, not a forecast: a profile holds no lift, and the
+  These describe the profile's conditions only: a profile holds no lift, and the
   summary's sentences say "if anything falls". Depths are measured from a
   ground whose height is filled in by the hypsometric equation where the
   surface level was filed without one, and an ascent filed without any
@@ -328,7 +332,7 @@ highest one under the pin is a chip only while the warnings are drawn.
   pointer's crosshair (`drawSkewTCursor`) repaints over that copy, so
   hovering never re-integrates the pseudoadiabats. The full chart is the
   section's own body moved into the sheet (`enterSheet` / `leaveSheet`),
-  not a second chart; the skew-T / emagram switch lives there and only
+  not a second chart; the skew-T / emagram switch is there and only
   changes the skew and the temperature range.
 - **Model column as the profile** (`products/sounding/column.ts`,
   `model.ts::modelColumnPossible`): on a run with the ground fields and at

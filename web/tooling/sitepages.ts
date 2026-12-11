@@ -66,6 +66,7 @@ import {
   splitLocalePath,
 } from "../src/site/sitepaths";
 import { localeHtmlLang, localeMessages, localeOgLocale, type MessageKey } from "../src/ui/i18n/i18n";
+import { laterDay, type RevisedDay, revisedDay } from "./gitdates";
 
 // --- words -------------------------------------------------------------------
 
@@ -267,8 +268,46 @@ export function pageFileName(locale: Locale, path: string): string {
   return path === "/" ? `${dir}index.html` : `${dir}${path.slice(1)}.html`;
 }
 
+function unescapeHtml(value: string): string {
+  return value
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+/** The page's `<title>` text. */
+function titleOf(html: string): string | null {
+  const text = /<title>([^<]*)<\/title>/.exec(html)?.[1];
+  return text === undefined ? null : unescapeHtml(text);
+}
+
+/** The page's `<meta name="description">` text. */
+function descriptionOf(html: string): string | null {
+  const tag = /<meta name="description"[^>]*>/.exec(html)?.[0];
+  const text = tag === undefined ? undefined : /\scontent="([^"]*)"/.exec(tag)?.[1];
+  return text === undefined ? null : unescapeHtml(text);
+}
+
+/** Every JSON-LD string that is one of `swaps`' keys, as its value: the
+ * hand-written blocks repeat the page's English title and description. */
+function swapJsonLdStrings(html: string, swaps: ReadonlyMap<string, string>): string {
+  return html.replace(
+    /(<script type="application\/ld\+json"[^>]*>)([\s\S]*?)(<\/script>)/g,
+    (_match, open: string, body: string, close: string) => {
+      let out = body;
+      for (const [from, to] of swaps) out = out.split(JSON.stringify(from)).join(scriptJson(to));
+      return `${open}${out}${close}`;
+    },
+  );
+}
+
 /** The copy of a page that only needs its language: the static copy, the
- * head and, for another page than the home, the JSON-LD's own address. */
+ * head and, for another page than the home, the JSON-LD's own address. The
+ * social card and the JSON-LD say what the title and the meta description
+ * say; a page whose description has no message keeps the English in all
+ * of them. */
 function localizedPage(builtHtml: string, locale: Locale, path: string, titleKey: MessageKey | null): string {
   let html = locale === "en" ? builtHtml : translateMarkup(builtHtml, locale);
   if (path !== "/") {
@@ -283,6 +322,20 @@ function localizedPage(builtHtml: string, locale: Locale, path: string, titleKey
       : path === "/"
         ? `${SITE_NAME} · ${words}`
         : `${words} · ${SITE_NAME}`;
+  const swaps = new Map<string, string>();
+  const englishTitle = titleOf(builtHtml);
+  if (title !== undefined && englishTitle !== null) swaps.set(englishTitle, title);
+  const englishDescription = descriptionOf(builtHtml);
+  const description = descriptionOf(html);
+  if (englishDescription !== null && description !== null && description !== englishDescription) {
+    swaps.set(englishDescription, description);
+    // Not through `writeHead`'s description: that drops the meta's i18n
+    // key, which the shell's static-message pass needs on a language switch.
+    html = html.replace(/<meta (?:property="og:description"|name="twitter:description")[^>]*>/g, (tag) =>
+      setAttribute(tag, "content", description),
+    );
+  }
+  if (swaps.size > 0) html = swapJsonLdStrings(html, swaps);
   return writeHead(html, { path, locale, ...(title === undefined ? {} : { title }) });
 }
 
@@ -693,7 +746,7 @@ export function renderShowcaseList(showcaseHtml: string, cases: readonly Showcas
     "@context": "https://schema.org",
     "@type": "ItemList",
     "@id": `${pageUrl(SHOWCASE_PATH, locale)}#cases`,
-    name: `Historical Weather Cases · ${SITE_NAME}`,
+    name: titleOf(html) ?? `Historical Weather Cases · ${SITE_NAME}`,
     numberOfItems: cases.length,
     itemListElement: cases.map((row, index) => ({
       "@type": "ListItem",
@@ -722,6 +775,8 @@ export interface SitePagesInput {
   cases: readonly ShowcaseCase[];
   /** The day the catalog was written (`YYYY-MM-DD`), for `lastmod`. */
   catalogDay: string | null;
+  /** The day a set of repository files last changed (`gitdates.ts`). */
+  revised?: RevisedDay;
 }
 
 export interface SitePages {
@@ -732,14 +787,48 @@ export interface SitePages {
   lastmod: Record<string, string>;
 }
 
-/** The day what the datasets', the cases' and the list's pages say last
- * changed by the build's own hand: a title, a description, the structured
- * data, the links. Moved with such a change, as the sitemap's `lastmod` is
- * worth only what it is true. */
-export const PAGES_REVISED = "2026-11-25";
+/** The files each kind of page is made from, for its `lastmod`: its built
+ * HTML and the code that writes its head, its static copy and its
+ * structured data. The translations are left out: they change with every
+ * piece of the viewer's interface, nearly none of which a page states, and
+ * would date every page to the last string anyone touched. */
+const PAGE_WRITER = "web/tooling/sitepages.ts";
+const HEAD_WRITER = "web/src/site/pagemeta.ts";
+export const PAGE_SOURCES = {
+  /** The home page and the five other shell pages, by built file. */
+  shell: (file: string): string[] => [`web/${file}`, PAGE_WRITER, HEAD_WRITER],
+  /** A dataset's page: which datasets have one, what it says of each
+   * (`modelpage.ts`, `modelpages.ts`) and the producers and licence it
+   * names (`stac_prose.json`). */
+  model: [
+    "web/index.html",
+    PAGE_WRITER,
+    HEAD_WRITER,
+    "web/tooling/modelpages.ts",
+    "web/src/site/modelpage.ts",
+    "web/src/data/models.ts",
+    "web/src/data/modelpaths.ts",
+    "xuebuild/stac_prose.json",
+  ],
+  /** The showcase list and the cases' pages, besides the catalog itself. */
+  showcase: [
+    "web/index.html",
+    "web/showcase.html",
+    PAGE_WRITER,
+    HEAD_WRITER,
+    "web/src/features/case/showcase-catalog.ts",
+  ],
+} as const;
 
 /** Every language's copy of every shell page. */
-export function buildSitePages({ built, models, provenanceOf, cases, catalogDay }: SitePagesInput): SitePages {
+export function buildSitePages({
+  built,
+  models,
+  provenanceOf,
+  cases,
+  catalogDay,
+  revised = revisedDay,
+}: SitePagesInput): SitePages {
   const page = (name: string): string => {
     const html = built[name];
     if (html === undefined) throw new Error(`site pages: the build emitted no ${name}`);
@@ -760,20 +849,21 @@ export function buildSitePages({ built, models, provenanceOf, cases, catalogDay 
     }
   };
   const modelIds = models.map(({ id }) => id);
+  const modelDay = revised(PAGE_SOURCES.model);
   // A case's page changes with the catalog and with the build.
-  const revised = catalogDay !== null && catalogDay > PAGES_REVISED ? catalogDay : PAGES_REVISED;
-  add("/", (locale) => localizedPage(index, locale, "/", "pageTitleHome"));
+  const showcaseDay = laterDay(catalogDay, revised(PAGE_SOURCES.showcase));
+  add("/", (locale) => localizedPage(index, locale, "/", "pageTitleHome"), revised(PAGE_SOURCES.shell("index.html")));
   for (const { id, provenance } of models)
-    add(`/${id}`, (locale) => renderModelPage(index, id, provenance, locale, modelIds), PAGES_REVISED);
-  add(SHOWCASE_PATH, (locale) => renderShowcaseList(showcase, listed, locale), revised);
+    add(`/${id}`, (locale) => renderModelPage(index, id, provenance, locale, modelIds), modelDay);
+  add(SHOWCASE_PATH, (locale) => renderShowcaseList(showcase, listed, locale), showcaseDay);
   for (const row of cases)
     add(
       casePathname(row.id),
       (locale) => renderCasePage(index, row, cases, locale, provenanceOf?.(row.modelId)),
-      revised,
+      showcaseDay,
     );
   for (const { file, path, title } of SHELL_PAGE_FILES)
-    add(path, (locale) => localizedPage(page(file), locale, path, title));
+    add(path, (locale) => localizedPage(page(file), locale, path, title), revised(PAGE_SOURCES.shell(file)));
   return { files, urls, lastmod };
 }
 

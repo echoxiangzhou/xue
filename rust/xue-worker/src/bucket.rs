@@ -1,16 +1,14 @@
 //! Reading the published data.
 //!
 //! [`Data`] is a handle on the dataset over one [`ObjectSource`]; which source
-//! that is (R2 binding, public origin, in-memory fixture, a caller's own) is
+//! that is (public origin, in-memory fixture, a caller's own) is
 //! `backend/`'s concern.
 //!
 //! The object layout and the resolution chain above this (`collection →
 //! pointer → manifest`) are the data contract, not the API's.
 
 use serde::de::DeserializeOwned;
-use std::{future::Future, pin::Pin};
-#[cfg(target_arch = "wasm32")]
-use worker::Env;
+use std::{future::Future, pin::Pin, rc::Rc};
 
 use crate::cache;
 use crate::error::HttpError;
@@ -51,8 +49,7 @@ impl ReadRange {
 /// A missing object is `HttpError` 404 `not_found`; anything else a source
 /// cannot read is a 502 `upstream_failed`.
 ///
-/// The returned future need not be `Send`: the server runs on one thread, and
-/// the Workers runtime's own futures are not `Send`.
+/// The returned future need not be `Send`: the server runs on one thread.
 pub trait ObjectSource {
     fn read<'a>(
         &'a self,
@@ -81,43 +78,14 @@ impl Data {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
-    pub fn from_env(env: &Env) -> Result<Data, HttpError> {
-        let prefix = env
-            .var("DATA_PREFIX")
-            .map(|value| value.to_string())
-            .unwrap_or_else(|_| "xue".to_owned());
-        let origin = env
-            .var("DATA_ORIGIN")
-            .map(|value| value.to_string())
-            .unwrap_or_else(|_| "https://dataset.ringsaturn.me/xue/".to_owned());
-        let cdn = env
-            .var("DATA_SOURCE")
-            .map(|value| value.to_string())
-            .map(|value| value == "cdn")
-            .unwrap_or(false);
-        let source: Box<dyn ObjectSource> = if cdn {
-            Box::new(crate::backend::cdn::Cdn {
-                origin: origin.clone(),
-            })
-        } else {
-            Box::new(crate::backend::r2::R2 {
-                bucket: env
-                    .bucket("DATA")
-                    .map_err(|error| HttpError::new(502, "binding_missing", error.to_string()))?,
-                prefix,
-            })
-        };
-        Ok(Data::new(source, &origin))
-    }
-
-    /// The public origin over HTTP, for the native server.
-    #[cfg(all(feature = "server", not(target_arch = "wasm32")))]
+    /// The public origin over HTTP, for the server.
+    #[cfg(feature = "server")]
     pub fn from_origin(client: reqwest::Client, origin: &str) -> Data {
         Data::new(
             Box::new(crate::backend::http::Http {
                 client,
                 origin: origin.to_owned(),
+                max_body: crate::backend::http::MAX_BODY_BYTES,
             }),
             origin,
         )
@@ -125,7 +93,6 @@ impl Data {
 
     /// Objects from a caller's own source; `origin` is the public origin
     /// `/v1/catalog` reports for clients to read the same objects directly.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn from_source(source: Box<dyn ObjectSource>, origin: &str) -> Data {
         Data::new(source, origin)
     }
@@ -178,9 +145,9 @@ impl Data {
         })
     }
 
-    /// An immutable object (`?v=<version>` addressed), served from the isolate
-    /// cache when a previous request in this isolate read it.
-    pub async fn text_cached(&self, path: &str, version: &str) -> Result<String, HttpError> {
+    /// An immutable object (`?v=<version>` addressed), served from the process
+    /// cache when a previous request in this process read it.
+    async fn text_cached(&self, path: &str, version: &str) -> Result<String, HttpError> {
         let key = format!("t:{path}#{version}");
         if let Some(value) = cache::text(&key) {
             return Ok(value);
@@ -190,19 +157,74 @@ impl Data {
         Ok(value)
     }
 
-    pub async fn json_cached<T: DeserializeOwned>(
+    /// An immutable text object (`?v=<version>` addressed), parsed by
+    /// `parse` and held parsed in the process cache, so a later request in
+    /// this process gets the same value without reading or parsing it again.
+    /// `kind` names the parse, including anything it depends on besides the
+    /// text, so two parses of one object do not share an entry. A failed
+    /// parse is not held.
+    pub async fn text_parsed_cached<T: 'static>(
         &self,
         path: &str,
         version: &str,
-    ) -> Result<T, HttpError> {
-        let text = self.text_cached(path, version).await?;
-        serde_json::from_str(&text).map_err(|error| {
-            HttpError::new(
-                502,
-                "upstream_failed",
-                format!("{path} is not valid JSON: {error}"),
-            )
+        kind: &str,
+        parse: impl FnOnce(&str) -> Result<T, HttpError>,
+    ) -> Result<Rc<T>, HttpError> {
+        self.parsed_cached(path, version, kind, false, parse).await
+    }
+
+    /// [`Data::text_parsed_cached`] for an object parsed several ways (a
+    /// shared store's group, opened once per bundle): the text is held as
+    /// well, so each further parse costs no second read.
+    pub async fn text_shared_parsed_cached<T: 'static>(
+        &self,
+        path: &str,
+        version: &str,
+        kind: &str,
+        parse: impl FnOnce(&str) -> Result<T, HttpError>,
+    ) -> Result<Rc<T>, HttpError> {
+        self.parsed_cached(path, version, kind, true, parse).await
+    }
+
+    async fn parsed_cached<T: 'static>(
+        &self,
+        path: &str,
+        version: &str,
+        kind: &str,
+        hold_text: bool,
+        parse: impl FnOnce(&str) -> Result<T, HttpError>,
+    ) -> Result<Rc<T>, HttpError> {
+        let key = format!("p:{kind}:{path}#{version}");
+        if let Some(value) = cache::parsed::<T>(&key) {
+            return Ok(value);
+        }
+        let text = if hold_text {
+            self.text_cached(path, version).await?
+        } else {
+            self.text(path).await?
+        };
+        let value = Rc::new(parse(&text)?);
+        cache::put_parsed(&key, value.clone(), text.len());
+        Ok(value)
+    }
+
+    /// An immutable JSON document, held parsed (see
+    /// [`Data::text_parsed_cached`]).
+    pub async fn json_cached<T: DeserializeOwned + 'static>(
+        &self,
+        path: &str,
+        version: &str,
+    ) -> Result<Rc<T>, HttpError> {
+        self.text_parsed_cached(path, version, std::any::type_name::<T>(), |text| {
+            serde_json::from_str(text).map_err(|error| {
+                HttpError::new(
+                    502,
+                    "upstream_failed",
+                    format!("{path} is not valid JSON: {error}"),
+                )
+            })
         })
+        .await
     }
 
     pub async fn value(&self, path: &str) -> Result<serde_json::Value, HttpError> {
@@ -216,7 +238,7 @@ impl Data {
     }
 
     /// A span of an immutable object (a station's line in a product file,
-    /// which is `?v=`-addressed), from the isolate cache when held.
+    /// which is `?v=`-addressed), from the process cache when held.
     pub async fn range_cached(
         &self,
         path: &str,
@@ -238,20 +260,24 @@ impl Data {
         self.read(path, Some(ReadRange::Suffix { suffix })).await
     }
 
-    /// A shard index, which is immutable for its store's crc, from the isolate
-    /// cache when held.
-    pub async fn suffix_cached(
+    /// The last `suffix` bytes of an immutable object (a shard index, fixed
+    /// for its store's crc), parsed by `parse` and held parsed in the process
+    /// cache, so a hit skips the read, the parse and the checksum. A failed
+    /// parse is not held.
+    pub async fn suffix_parsed_cached<T: 'static>(
         &self,
         path: &str,
         suffix: u64,
         version: &str,
-    ) -> Result<Vec<u8>, HttpError> {
+        parse: impl FnOnce(&[u8]) -> Result<T, HttpError>,
+    ) -> Result<Rc<T>, HttpError> {
         let key = format!("b:{path}#{version}:{suffix}");
-        if let Some(value) = cache::bytes(&key) {
+        if let Some(value) = cache::parsed::<T>(&key) {
             return Ok(value);
         }
-        let value = self.suffix(path, suffix).await?;
-        cache::put_bytes(&key, value.clone());
+        let bytes = self.suffix(path, suffix).await?;
+        let value = Rc::new(parse(&bytes)?);
+        cache::put_parsed(&key, value.clone(), bytes.len());
         Ok(value)
     }
 }

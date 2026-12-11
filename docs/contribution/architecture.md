@@ -7,14 +7,28 @@ build asks for it (`--xue`, `container=True`), and read by every decoder
 forever, since published runs and cases carry it and are never rebuilt.
 Both encoders write each store straight from the codes they quantized.
 
-Normative specs, which win over this page: [zarr-profile.md](../zarr-profile.md),
+Normative specs, which take precedence over this page: [zarr-profile.md](../zarr-profile.md),
 [bundle.md](../bundle.md), [format.md](../format.md), [encoder.md](../encoder.md), [stac.md](../stac.md).
-Why the format looks like this: [architecture-rationale.md](architecture-rationale.md).
+Format design rationale: [architecture-rationale.md](architecture-rationale.md).
 
 ## Map
 
-- `xuebuild/` — Python pipeline and **reference encoder** ([pipeline.md](pipeline.md)).
-  `sources.py` / `variables.py` registries; `feeds.py` per-family fetchers over `fetch.py` + `idx.py` +
+The path of a run from the upstream files to its readers. Solid arrows
+carry data; dashed arrows mark the Rust code a stage links.
+
+```mermaid
+flowchart LR
+  feeds["Upstream files<br>GRIB2, NetCDF, JSON"] --> build["xuebuild/<br>fetch, GDAL, quantize, encode"]
+  pyenc["rust/xue-py<br>native encoder (xuepy)"] -.-> build
+  build --> bucket["Bucket<br>stores, manifest, pointer, STAC Item"]
+  bucket --> shell["web/src/<br>manifest, decode workers, WebGL"]
+  wasm["rust/xue-wasm<br>decoder"] -.-> shell
+  bucket --> api["rust/xue-worker<br>data API"]
+  bucket --> pydec["xuepy<br>decoder in Python"]
+```
+
+- `xuebuild/` — Python pipeline and reference encoder ([pipeline.md](pipeline.md)).
+  `sources.py` / `variables.py` registries; `feeds.py` per-family fetchers in `fetch/` over `http.py` + `idx.py` +
   `grib2.py` range fetches; `binconvert.py` the conversion, in stages over
   `discover.py`, `grid.py`, `derive.py`, `ladder.py`, `metadata.py`,
   `poster.py` and `report.py` (each beside its `encode/*.rs`); `quantize.py`,
@@ -62,9 +76,15 @@ and [`encoder.md`](../encoder.md).
 
 ## Delivery contract
 
-- The **live pointer** (`latest.json` for GFS, `latest-<model>.json`
-  otherwise; schema v1) is the only mutable object per source. Uploading it
-  takes a run live.
+- A source has two mutable objects, uploaded back to back after
+  everything they name: the live pointer (`latest.json` for GFS,
+  `latest-<model>.json` otherwise; schema v1), then the live STAC Item
+  (`<source>/item.json`), which stands for the pointer and the manifest
+  together: the shell opens and polls a run from it and reads the pointer
+  and the manifest only where the Item is missing or not one it reads
+  ([stac.md](../stac.md), `web/src/data/stacfetch.ts`). Both name the same
+  run: neither goes up without the other, and a prune keeps whatever either
+  names ([publishing.md](publishing.md#the-pointer-and-the-live-item)).
 - Everything it names, `manifest.json` (schema v5) and every artifact under
   `<model>.<run>/`, is immutable and addressed with `?v=<crc32>`. The
   optional `columns` entry (the column store, the Zarr profile's fourth branch)
@@ -80,7 +100,7 @@ and [`encoder.md`](../encoder.md).
   [`releasing.md`](releasing.md#deploy-order).
 - **The bundle set is not schema.** The three validators
   (`xuebuild/manifest.py`, `rust/xue/src/encode/manifest.rs`,
-  `web/src/data/manifest.ts`) admit a `variable` by shape alone
+  `web/src/data/runmanifest.ts`) admit a `variable` by shape alone
   (`^[a-z][a-z0-9]*$`, unique). The only closed set is the source's core
   (`SourceSpec.core_bundle_ids`, mirrored as `MODEL_CORE_BUNDLES` and
   `coreBundles`), required on a live run. The shell draws an unknown bundle
@@ -105,7 +125,7 @@ and [`encoder.md`](../encoder.md).
   group) cheap range reads.
 
 Tiling changes storage only, not metadata, codebooks or residual arithmetic.
-Encoders write v2; **decoders must keep reading v1**.
+Encoders write v2; decoders must keep reading v1.
 
 ## Bundle metadata schema versions
 
@@ -117,7 +137,7 @@ unit-neutral axis (`unitSeconds` + `firstFrameOffset` + `frameStep` |
 
 - `unitSeconds` must be the coarsest unit that fits (3600 for forecasts, an
   observation's `cadence_seconds` otherwise). Decoders reject unimplemented
-  **and** overdeclared versions, so each file has exactly one valid encoding.
+  and overdeclared versions, so each file has exactly one valid encoding.
 - Optional v3 blocks `band`, `producer`, `aerosol`, `ensemble` are validated by all
   readers when present, raise no floor and are ignored by older readers, so
   adding such a block is one-sided.
@@ -126,16 +146,16 @@ unit-neutral axis (`unitSeconds` + `firstFrameOffset` + `frameStep` |
   `SourceFrame.lead_seconds`).
 - Must agree: `metadata.py::build_metadata`,
   `binformat.py::_parse_metadata`, `rust/xue/src/decode/metadata.rs`,
-  `web/src/data/manifest.ts::parseBundleMetadata`.
+  `web/src/data/bundlemetadata.ts::parseBundleMetadata`.
 
 ## Decoder
 
 `rust/xue/src/decode/`: `Bundle` (whole file) and `StreamingBundle`
 (structural prefix, payloads fed in as ranges arrive) in `bundle.rs`, over
 `metadata.rs` → `structure.rs` → `core.rs` (residual replay; its
-`decode_chunk` is also the Zarr decode path in browser and Worker). All
-arithmetic on file values is checked; nothing is allocated from a file value
-before validation.
+`decode_chunk` is also the Zarr decode path in the browser and the data
+API). All arithmetic on file values is checked; nothing is allocated from a
+file value before validation.
 
 `rust/xue/src/format.rs` holds the byte layout and nothing else. The decoder
 unpacks and the native encoder packs through it, so fields cannot drift.

@@ -1,9 +1,9 @@
 import type { Feature, FeatureCollection, LineString, Point } from "geojson";
 import type { ExpressionSpecification, GeoJSONSource, Map as MaplibreMap } from "maplibre-gl";
-import { firstSymbolLayerId } from "../../app/marks";
-import { anyGrid, type GridKind, type GridState, NO_GRID } from "../../app/urlstate";
+import { firstSymbolLayerId } from "../../render/projection";
 import { BNG_ENVELOPE, BNG_MAX_EASTING, BNG_MAX_NORTHING, bngMajorSquare, bngSquareId, fromBng, toBng } from "./bng";
 import { type GarsPrecision, toGars } from "./gars";
+import { anyGrid, type GridKind, type GridState, NO_GRID } from "./gridstate";
 import {
   centralMeridian,
   fromUps,

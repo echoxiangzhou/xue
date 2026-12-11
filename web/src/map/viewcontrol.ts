@@ -1,5 +1,6 @@
 import type { IControl, Map as MaplibreMap } from "maplibre-gl";
 import { globeProjection, isGlobeProjection } from "../render/projection";
+import { escapes } from "../ui/escapestack";
 import { type MessageKey, onLocaleChange, t } from "../ui/i18n/i18n";
 
 /**
@@ -14,6 +15,14 @@ import { type MessageKey, onLocaleChange, t } from "../ui/i18n/i18n";
  * One MapLibre control group for all of them, styled like the zoom tile: the
  * library's own globe and terrain controls are a group each, and the column
  * then reads as a stack of unrelated tiles.
+ *
+ * On a phone the column is short of room for the variable rail under it, so
+ * the tile keeps the globe there, and the two ways back while they are
+ * offered: the switches and tools sit in a drawer that the tile's last
+ * button opens to the left, as a row, and a touch on the map or Escape
+ * closes. The ways back are the tile's own children, after the drawer; the
+ * stylesheet orders the column, and decides where the drawer shows: on a
+ * wide screen it is part of the column and the button is not there.
  */
 
 /** Below these the camera counts as facing north and as flat. */
@@ -77,6 +86,10 @@ const AREA_ICON = `<svg viewBox="0 0 29 29" width="29" height="29" aria-hidden="
   <circle cx="21" cy="11.5" r="1.6" fill="#333"/><circle cx="19.5" cy="21" r="1.6" fill="#333"/>
 </svg>`;
 
+const MORE_ICON = `<svg viewBox="0 0 29 29" width="29" height="29" aria-hidden="true">
+  <circle cx="8.5" cy="14.5" r="1.8" fill="#333"/><circle cx="14.5" cy="14.5" r="1.8" fill="#333"/><circle cx="20.5" cy="14.5" r="1.8" fill="#333"/>
+</svg>`;
+
 const PITCH_ICON = `<svg viewBox="0 0 29 29" width="29" height="29" aria-hidden="true">
   <path d="M7 19.5h15" fill="none" stroke="#333" stroke-width="1.6" stroke-linecap="round"/>
   <path d="M8.5 15.5 20.5 9.5" fill="none" stroke="#333" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="2 2.2"/>
@@ -96,6 +109,11 @@ export class ViewControl implements IControl {
   private section: HTMLButtonElement | null = null;
   private distance: HTMLButtonElement | null = null;
   private area: HTMLButtonElement | null = null;
+  private more: HTMLButtonElement | null = null;
+  private readonly drawerSurface = {
+    isOpen: () => this.container?.classList.contains("expanded") ?? false,
+    close: () => this.fold(),
+  };
   /** Locale listeners cannot be removed; one is enough for the page. */
   private listening = false;
 
@@ -103,45 +121,56 @@ export class ViewControl implements IControl {
 
   onAdd(map: MaplibreMap): HTMLElement {
     this.map = map;
-    const container = document.createElement("div");
-    container.className = "maplibregl-ctrl maplibregl-ctrl-group view-control";
-    this.globe = this.button(container, "maplibregl-ctrl-globe", "viewGlobeAria", () => {
+    const tile = document.createElement("div");
+    tile.className = "maplibregl-ctrl maplibregl-ctrl-group view-control";
+    this.globe = this.button(tile, "maplibregl-ctrl-globe", "viewGlobeAria", () => {
       const globe = !isGlobeProjection(map);
       map.setProjection(globe ? globeProjection(map.getTerrain() !== null) : { type: "mercator" });
       this.options.onProjection?.(globe);
     });
-    this.terrain = this.button(container, "maplibregl-ctrl-terrain", "viewTerrainAria", () => {
+    // The switches and tools: the drawer a phone folds away.
+    const drawer = document.createElement("div");
+    drawer.className = "view-control-drawer";
+    drawer.id = "view-control-drawer";
+    tile.append(drawer);
+    this.terrain = this.button(drawer, "maplibregl-ctrl-terrain", "viewTerrainAria", () => {
       if (map.getTerrain()) map.setTerrain(null);
       else map.setTerrain({ source: this.options.terrainSource, exaggeration: this.options.exaggeration() });
     });
-    this.contours = this.button(container, "view-control-contours", "viewContoursAria", () =>
-      this.options.onContours?.(),
-    );
+    this.contours = this.button(drawer, "view-control-contours", "viewContoursAria", () => this.options.onContours?.());
     this.contours.querySelector(".maplibregl-ctrl-icon")!.innerHTML = CONTOURS_ICON;
-    this.north = this.button(container, "maplibregl-ctrl-compass", "viewResetNorthAria", () => {
+    this.north = this.button(tile, "maplibregl-ctrl-compass", "viewResetNorthAria", () => {
       map.easeTo({ bearing: 0 });
     });
     this.needle = this.north.querySelector<HTMLElement>(".maplibregl-ctrl-icon");
-    this.flat = this.button(container, "view-control-flat", "viewResetPitchAria", () => {
+    this.flat = this.button(tile, "view-control-flat", "viewResetPitchAria", () => {
       map.easeTo({ pitch: 0 });
     });
     this.flat.querySelector(".maplibregl-ctrl-icon")!.innerHTML = PITCH_ICON;
-    this.box = this.button(container, "view-control-box", "viewBoxAria", () => this.options.onVolumeTool?.("box"));
+    this.box = this.button(drawer, "view-control-box", "viewBoxAria", () => this.options.onVolumeTool?.("box"));
     this.box.querySelector(".maplibregl-ctrl-icon")!.innerHTML = BOX_ICON;
-    this.section = this.button(container, "view-control-section", "viewSectionAria", () =>
+    this.section = this.button(drawer, "view-control-section", "viewSectionAria", () =>
       this.options.onVolumeTool?.("section"),
     );
     this.section.querySelector(".maplibregl-ctrl-icon")!.innerHTML = SECTION_ICON;
-    this.distance = this.button(container, "view-control-distance", "viewDistanceAria", () =>
+    this.distance = this.button(drawer, "view-control-distance", "viewDistanceAria", () =>
       this.options.onMeasure?.("distance"),
     );
     this.distance.querySelector(".maplibregl-ctrl-icon")!.innerHTML = DISTANCE_ICON;
-    this.area = this.button(container, "view-control-area", "viewAreaAria", () => this.options.onMeasure?.("area"));
+    this.area = this.button(drawer, "view-control-area", "viewAreaAria", () => this.options.onMeasure?.("area"));
     this.area.querySelector(".maplibregl-ctrl-icon")!.innerHTML = AREA_ICON;
+    this.more = this.button(tile, "view-control-more", "viewMoreAria", () =>
+      tile.classList.contains("expanded") ? this.fold() : this.unfold(),
+    );
+    this.more.querySelector(".maplibregl-ctrl-icon")!.innerHTML = MORE_ICON;
+    this.more.setAttribute("aria-controls", drawer.id);
+    this.more.setAttribute("aria-expanded", "false");
     this.setMeasure(null);
     this.box.hidden = true;
     this.section.hidden = true;
-    this.container = container;
+    this.container = tile;
+    map.on("mousedown", this.foldOnMap);
+    map.on("touchstart", this.foldOnMap);
     map.on("projectiontransition", this.sync);
     map.on("terrain", this.sync);
     map.on("rotate", this.sync);
@@ -153,7 +182,7 @@ export class ViewControl implements IControl {
     }
     this.label();
     this.sync();
-    return container;
+    return tile;
   }
 
   onRemove(): void {
@@ -164,7 +193,10 @@ export class ViewControl implements IControl {
       map.off("rotate", this.sync);
       map.off("pitch", this.sync);
       map.off("styledata", this.sync);
+      map.off("mousedown", this.foldOnMap);
+      map.off("touchstart", this.foldOnMap);
     }
+    escapes.forget(this.drawerSurface);
     this.container?.remove();
     this.map = null;
   }
@@ -194,6 +226,7 @@ export class ViewControl implements IControl {
       this.section,
       this.distance,
       this.area,
+      this.more,
     ]) {
       if (!button) continue;
       const text = t(button.dataset.label as MessageKey);
@@ -202,15 +235,42 @@ export class ViewControl implements IControl {
     }
   };
 
+  private unfold(): void {
+    this.container?.classList.add("expanded");
+    this.more?.setAttribute("aria-expanded", "true");
+    escapes.opened(this.drawerSurface);
+  }
+
+  private fold(): void {
+    this.container?.classList.remove("expanded");
+    this.more?.setAttribute("aria-expanded", "false");
+    escapes.forget(this.drawerSurface);
+  }
+
+  private readonly foldOnMap = (): void => {
+    if (this.drawerSurface.isOpen()) this.fold();
+  };
+
+  /** Mark the drawer's button while something in the drawer is on, so a
+   * folded drawer still says so. */
+  private markMore(): void {
+    const on = [this.terrain, this.contours, this.box, this.section, this.distance, this.area].some(
+      (button) => button?.getAttribute("aria-pressed") === "true",
+    );
+    if (this.more) this.more.dataset.on = String(on);
+  }
+
   /** Show whether the contour lines are drawn. */
   setContours(on: boolean): void {
     this.contours?.setAttribute("aria-pressed", String(on));
+    this.markMore();
   }
 
   /** Show which measuring tool is armed, if any. */
   setMeasure(kind: "distance" | "area" | null): void {
     this.distance?.setAttribute("aria-pressed", String(kind === "distance"));
     this.area?.setAttribute("aria-pressed", String(kind === "area"));
+    this.markMore();
   }
 
   /** Offer the drag tools, or not, and show which is armed or active. */
@@ -218,6 +278,7 @@ export class ViewControl implements IControl {
     if (!this.box || !this.section) return;
     this.box.setAttribute("aria-pressed", String(state.box));
     this.section.setAttribute("aria-pressed", String(state.section));
+    this.markMore();
     if (this.box.hidden === state.boxAvailable || this.section.hidden === state.sectionAvailable) {
       this.box.hidden = !state.boxAvailable;
       this.section.hidden = !state.sectionAvailable;
@@ -232,6 +293,7 @@ export class ViewControl implements IControl {
     // in MapLibre's blue "enabled" icons.
     this.globe.setAttribute("aria-pressed", String(isGlobeProjection(map)));
     this.terrain.setAttribute("aria-pressed", String(map.getTerrain() !== null));
+    this.markMore();
     const bearing = map.getBearing();
     if (this.needle) this.needle.style.transform = `rotate(${-bearing}deg)`;
     const turned = Math.abs(bearing) > BEARING_EPSILON;

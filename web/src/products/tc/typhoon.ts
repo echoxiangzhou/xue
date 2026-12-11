@@ -1,5 +1,5 @@
 import "../../fonts/ibm-plex-mono/ibm-plex-mono.css";
-import "../../style.css";
+import "./typhoon.page.css";
 
 import { layers as basemapLayers, namedFlavor } from "@protomaps/basemaps";
 import { Map as MaplibreMap, NavigationControl, Popup, type StyleSpecification, setWorkerUrl } from "maplibre-gl";
@@ -19,11 +19,12 @@ import { grid, onMapPrefsChange } from "../../map/mapprefs";
 import { guardContextLoss } from "../../render/glguard";
 import { applyPageMeta } from "../../site/pagemeta";
 import { dataBaseUrl } from "../../site/site";
+import { bootPage } from "../../ui/boot";
 import { cardPopup } from "../../ui/cardpopup";
-import { element } from "../../ui/dom";
+import { element, required } from "../../ui/dom";
 import { formatUtcHour } from "../../ui/format";
-import { applyStaticMessages, basemapLang, locale, localeReady, onLocaleChange, t } from "../../ui/i18n/i18n";
-import { applyTheme, isDark, onThemeChange } from "../../ui/theme";
+import { applyStaticMessages, basemapLang, locale, onLocaleChange, t } from "../../ui/i18n/i18n";
+import { isDark, onThemeChange } from "../../ui/theme";
 import { convertDistance, formatPressure, formatWind, onUnitsChange, units } from "../../ui/units";
 import { agencyCode, TC_AGENCIES, TC_MODELS } from "./agencies";
 import {
@@ -49,7 +50,7 @@ import {
 } from "./archive";
 import { buildTcCard } from "./card";
 import { RADII_COLORS, SSHS_CLASSES } from "./intensity";
-import { pointDataOf, StormLayers, TC_CLICKABLE_LAYERS } from "./layers";
+import { pointDataOf, StormLayers, TC_CLICKABLE_LAYERS, type TcPointData } from "./layers";
 import { localStormName } from "./names";
 import { seasonPagePath, stormPagePath } from "./pages";
 import {
@@ -76,48 +77,49 @@ import {
  *
  * A season opens as all its tracks at once (`products/tc/seasonlayers.ts`); a
  * track or a row picked loads that storm, the season staying behind it,
- * faded. The address names the season (`?season=2026`), or the storm and
- * the issue time (`?storm=WP062023&issue=2023080100`); the page writes it
- * back as it changes. Without either it opens on the season running now.
+ * faded. The fragment names the season (`#season=2026`), or the storm and
+ * the issue time (`#storm=WP062023&issue=2023080100`); the page writes it
+ * back as it changes and follows it when it is changed by hand. Without
+ * either it opens on the season running now. The view lives in the
+ * fragment so that every view is the one page `/typhoon` to a crawler: a
+ * storm's and a season's indexable addresses are their static pages.
  */
 
 setWorkerUrl(maplibreWorkerUrl);
 // The page's dictionary before its first render (`i18n.ts`).
-await localeReady;
-applyStaticMessages();
-applyTheme();
+await bootPage();
 
 const LEADS = [0, 24, 48, 72, 96, 120] as const;
 const SOURCE_ORDER = [...Object.keys(TC_AGENCIES), ...Object.keys(TC_MODELS)];
 const PROTOMAPS_KEY = import.meta.env.VITE_PROTOMAPS_KEY || "249bb192fefe0a77";
 const KNOT = 0.514444;
 
-const status = document.getElementById("typhoon-status") as HTMLParagraphElement;
-const stormSection = document.getElementById("typhoon-storm") as HTMLElement;
-const seasonsGroup = document.getElementById("typhoon-seasons") as HTMLDivElement;
-const basinsGroup = document.getElementById("typhoon-basins") as HTMLDivElement;
-const stormList = document.getElementById("typhoon-list") as HTMLUListElement;
-const seasonNote = document.getElementById("typhoon-season-note") as HTMLParagraphElement;
-const qualityNote = document.getElementById("typhoon-quality-note") as HTMLParagraphElement;
-const provenance = document.getElementById("typhoon-provenance") as HTMLElement;
-const legend = document.getElementById("typhoon-legend") as HTMLDivElement;
-const seasonLink = document.getElementById("typhoon-season-link") as HTMLAnchorElement;
-const seasonHint = document.getElementById("typhoon-season-hint") as HTMLParagraphElement;
-const seasonBack = document.getElementById("typhoon-season-back") as HTMLButtonElement;
-const stormLink = document.getElementById("typhoon-storm-link") as HTMLAnchorElement;
-const titleNode = document.getElementById("typhoon-title") as HTMLSpanElement;
-const codeNode = document.getElementById("typhoon-code") as HTMLSpanElement;
-const facts = document.getElementById("typhoon-facts") as HTMLDListElement;
-const slider = document.getElementById("typhoon-slider") as HTMLInputElement;
-const issueLabel = document.getElementById("typhoon-issue-time") as HTMLOutputElement;
-const sourcesGroup = document.getElementById("typhoon-sources") as HTMLDivElement;
-const truthsGroup = document.getElementById("typhoon-truths") as HTMLDivElement;
-const table = document.getElementById("typhoon-errors") as HTMLTableElement;
+const status = required<HTMLParagraphElement>("typhoon-status");
+const stormSection = required<HTMLElement>("typhoon-storm");
+const seasonsGroup = required<HTMLDivElement>("typhoon-seasons");
+const basinsGroup = required<HTMLDivElement>("typhoon-basins");
+const stormList = required<HTMLUListElement>("typhoon-list");
+const seasonNote = required<HTMLParagraphElement>("typhoon-season-note");
+const qualityNote = required<HTMLParagraphElement>("typhoon-quality-note");
+const provenance = required<HTMLElement>("typhoon-provenance");
+const legend = required<HTMLDivElement>("typhoon-legend");
+const seasonLink = required<HTMLAnchorElement>("typhoon-season-link");
+const seasonHint = required<HTMLParagraphElement>("typhoon-season-hint");
+const seasonBack = required<HTMLButtonElement>("typhoon-season-back");
+const stormLink = required<HTMLAnchorElement>("typhoon-storm-link");
+const titleNode = required<HTMLSpanElement>("typhoon-title");
+const codeNode = required<HTMLSpanElement>("typhoon-code");
+const facts = required<HTMLDListElement>("typhoon-facts");
+const slider = required<HTMLInputElement>("typhoon-slider");
+const issueLabel = required<HTMLOutputElement>("typhoon-issue-time");
+const sourcesGroup = required<HTMLDivElement>("typhoon-sources");
+const truthsGroup = required<HTMLDivElement>("typhoon-truths");
+const table = required<HTMLTableElement>("typhoon-errors");
 mountSettingsSheet(
-  document.getElementById("settings-toggle")!,
-  document.getElementById("settings-sheet")!,
-  document.getElementById("settings-body")!,
-  document.getElementById("settings-languages")!,
+  required("settings-toggle"),
+  required("settings-sheet"),
+  required("settings-body"),
+  required("settings-languages"),
 );
 
 // --- the address ----------------------------------------------------------
@@ -132,8 +134,9 @@ interface PageState {
   issue: string | null;
 }
 
-function parseState(search: string): PageState {
-  const params = new URLSearchParams(search);
+/** The view the fragment names (`#storm=WP062023&issue=2023080100`). */
+function parseState(hash: string): PageState {
+  const params = new URLSearchParams(hash.replace(/^#/, ""));
   const storm = params.get("storm")?.toUpperCase() ?? null;
   const issue = params.get("issue");
   const season = params.get("season");
@@ -150,36 +153,39 @@ function issueKey(iso: string): string {
   return iso.slice(0, 13).replace(/[-T]/g, "");
 }
 
-function writeState(storm: string, issue: string | null): void {
+/** Rewrite the fragment in place: the view follows the slider and the
+ * picks without a history entry per step. */
+function writeAddress(change: (params: URLSearchParams) => void): void {
   const url = new URL(window.location.href);
-  url.searchParams.delete("season");
-  url.searchParams.set("storm", storm);
-  if (issue === null) url.searchParams.delete("issue");
-  else url.searchParams.set("issue", issueKey(issue));
-  setBasinParam(url);
+  const params = new URLSearchParams(url.hash.replace(/^#/, ""));
+  change(params);
+  // The basin chip, kept on a season and on a storm so the way back to the
+  // season's tracks returns to the same basin.
+  if (basin === null) params.delete("basin");
+  else params.set("basin", basin);
+  url.hash = params.toString();
   if (url.href !== window.location.href) history.replaceState(null, "", url);
+}
+
+function writeState(storm: string, issue: string | null): void {
+  writeAddress((params) => {
+    params.delete("season");
+    params.set("storm", storm);
+    if (issue === null) params.delete("issue");
+    else params.set("issue", issueKey(issue));
+  });
 }
 
 function writeSeasonState(year: number): void {
-  const url = new URL(window.location.href);
-  url.searchParams.delete("storm");
-  url.searchParams.delete("issue");
-  url.searchParams.set("season", String(year));
-  setBasinParam(url);
-  if (url.href !== window.location.href) history.replaceState(null, "", url);
-}
-
-/** The basin chip, kept on a season and on a storm so the way back to the
- * season's tracks returns to the same basin. */
-function setBasinParam(url: URL): void {
-  if (basin === null) url.searchParams.delete("basin");
-  else url.searchParams.set("basin", basin);
+  writeAddress((params) => {
+    params.delete("storm");
+    params.delete("issue");
+    params.set("season", String(year));
+  });
 }
 
 function writeBasin(): void {
-  const url = new URL(window.location.href);
-  setBasinParam(url);
-  if (url.href !== window.location.href) history.replaceState(null, "", url);
+  writeAddress(() => {});
 }
 
 // --- what is loaded ----------------------------------------------------------
@@ -246,6 +252,9 @@ let trackTip: Popup | null = null;
 let card: Popup | null = null;
 /** The card on screen, rebuilt when the coordinate format changes. */
 let rebuildCard: (() => HTMLElement) | null = null;
+/** The address named the time on screen (`#storm=…&issue=…`): the next
+ * draw opens the marker's card, so a link to a time shows its numbers. */
+let linkedCard = false;
 /** The MGRS grid and the graticule, for reading a storm's track against
  * the references a fleet's reports used (`?grid=`, the settings sheet). */
 let coordinateGrid: CoordinateGrid | null = null;
@@ -305,11 +314,7 @@ function ensureMap(): MaplibreMap {
     for (const feature of created.queryRenderedFeatures(box, { layers })) {
       const data = pointDataOf(feature);
       if (!data) continue;
-      rebuildCard = () => buildTcCard(data, { formatTime: formatUtcHour });
-      card = cardPopup({ className: "tc-popup", maxWidth: "300px", offset: 12 })
-        .setLngLat([data.lon, data.lat])
-        .setDOMContent(rebuildCard())
-        .addTo(created);
+      openCard(created, data);
       return;
     }
     // Nothing of the storm under the pointer: a season track opens its storm.
@@ -345,6 +350,15 @@ function ensureMap(): MaplibreMap {
   });
   map = created;
   return created;
+}
+
+function openCard(target: MaplibreMap, data: TcPointData): void {
+  card?.remove();
+  rebuildCard = () => buildTcCard(data, { formatTime: formatUtcHour });
+  card = cardPopup({ className: "tc-popup", maxWidth: "300px", offset: 12 })
+    .setLngLat([data.lon, data.lat])
+    .setDOMContent(rebuildCard())
+    .addTo(target);
 }
 
 /** The storm id of the season track in the box, if any. */
@@ -385,6 +399,35 @@ function fitSeason(): void {
 }
 
 function draw(): void {
+  drawStorm();
+  if (!linkedCard || !storms || !map || !loaded) return;
+  linkedCard = false;
+  const target = map;
+  const open = () => {
+    const data = storms?.currentPoint();
+    if (!data) return;
+    openCard(target, data);
+    // The card opens above or below its point, never beside it: one near
+    // a side of the map is brought inside by panning the map. The card is
+    // centred on its point; its element may not have followed the last
+    // camera frame yet, so the point is projected here.
+    const width = card?.getElement()?.offsetWidth ?? 0;
+    if (width === 0) return;
+    const x = target.project([data.lon, data.lat]).x;
+    const frame = target.getContainer().clientWidth;
+    const margin = 12;
+    const right = x + width / 2 - (frame - margin);
+    const left = margin - (x - width / 2);
+    const shift = right > 0 ? right : left > 0 ? -left : 0;
+    if (shift !== 0) target.panBy([shift, 0], { duration: 300 });
+  };
+  // A card picks its side when it opens: after the storm's fitBounds, so
+  // it measures the camera it will be seen in.
+  if (target.isMoving()) target.once("moveend", open);
+  else open();
+}
+
+function drawStorm(): void {
   if (!storms || !loaded) return;
   const issue = loaded.issues[issueIndex];
   if (issue === undefined) {
@@ -506,8 +549,8 @@ function renderIssue(): void {
   issueLabel.title = issue && !forecastsAt(loaded.records, issue) ? t("tcPageNoForecast") : "";
   issueLabel.classList.toggle("is-quiet", Boolean(issue) && !forecastsAt(loaded.records, issue!));
   slider.value = String(issueIndex);
-  (document.getElementById("typhoon-prev") as HTMLButtonElement).disabled = issueIndex <= 0;
-  (document.getElementById("typhoon-next") as HTMLButtonElement).disabled = issueIndex >= loaded.issues.length - 1;
+  required<HTMLButtonElement>("typhoon-prev").disabled = issueIndex <= 0;
+  required<HTMLButtonElement>("typhoon-next").disabled = issueIndex >= loaded.issues.length - 1;
 }
 
 function setIssue(index: number): void {
@@ -559,9 +602,9 @@ slider.addEventListener("input", () => {
  * second, so a storm's fortnight of six-hourly times plays in about fifteen
  * seconds. */
 const HOLD_MS = 250;
-const playButton = document.getElementById("typhoon-play") as HTMLButtonElement;
-const mp4Button = document.getElementById("typhoon-mp4") as HTMLButtonElement;
-const exportStatus = document.getElementById("typhoon-export-status") as HTMLSpanElement;
+const playButton = required<HTMLButtonElement>("typhoon-play");
+const mp4Button = required<HTMLButtonElement>("typhoon-mp4");
+const exportStatus = required<HTMLSpanElement>("typhoon-export-status");
 let playTimer: number | null = null;
 let exporting: AbortController | null = null;
 
@@ -809,31 +852,14 @@ function renderFacts(): void {
   applyStormMeta(entry);
 }
 
-/** Whether the address the page was opened at named a storm or a season.
- * Such a link is only a way into the map: a storm's and a season's static
- * pages are their indexable addresses, so the view stays out of the index
- * whatever its data says. The map opened bare is the page `/typhoon`
- * whatever it then shows. Decided from the address alone, before anything
- * loads, because a crawler's render may never see the archive arrive. */
-let openedOnLink = false;
-
+/** The head for the view: always the page `/typhoon`, indexable, as the
+ * view is in the fragment; the tab names the storm open. */
 function applyStormMeta(entry: SeasonStorm | null): void {
-  // A season on screen names the page again, not the storm last open.
-  const page = { title: t("tcHistoryHeading"), description: t("tcHistoryIntro") };
-  if (!openedOnLink) {
-    applyPageMeta({ path: "/typhoon", ...(entry ? {} : page) });
-    return;
-  }
-  const state = parseState(window.location.search);
-  const id = entry?.id ?? state.storm;
-  if (id === null) {
-    applyPageMeta({ path: `/typhoon?season=${season ?? state.season ?? ""}`, noindex: true, ...page });
-    return;
-  }
   applyPageMeta({
-    path: `/typhoon?storm=${id}`,
-    noindex: true,
-    ...(entry ? { title: `${stormName(entry)} (${entry.id})`, description: t("tcPageMetaDescription") } : {}),
+    path: "/typhoon",
+    ...(entry
+      ? { title: `${stormName(entry)} (${entry.id})`, description: t("tcPageMetaDescription") }
+      : { title: t("tcHistoryHeading"), description: t("tcHistoryIntro") }),
   });
 }
 
@@ -1081,6 +1107,7 @@ async function selectStorm(entry: SeasonStorm, issue: string | null): Promise<vo
   // The track and its widest winds, with a narrow margin: the radii are
   // in the bounds already, so the padding is only room to breathe.
   if (bounds) created.fitBounds(bounds, { padding: 24, maxZoom: 6, duration: 600 });
+  linkedCard = wanted >= 0;
   draw();
 }
 
@@ -1139,18 +1166,9 @@ seasonBack.addEventListener("click", () => {
   showSeason();
 });
 
-async function load(): Promise<void> {
-  const state = parseState(window.location.search);
-  openedOnLink = state.storm !== null || state.season !== null;
+/** Open the view a fragment names, the season running now without one. */
+async function openState(state: PageState): Promise<void> {
   basin = state.basin;
-  applyStormMeta(null);
-  ensureMap();
-  const catalog = await archive.catalog();
-  seasons = catalog.seasons.map((entry) => entry.season).sort((a, b) => b - a);
-  if (seasons.length === 0) {
-    fail(t("tcHistoryEmpty"));
-    return;
-  }
   // The season running now, not the southern one already named after next
   // year — unless the link names a storm of another.
   const year = new Date().getUTCFullYear();
@@ -1167,6 +1185,38 @@ async function load(): Promise<void> {
   }
   await loadSeason(state.storm ? { id: state.storm, issue: state.issue } : null);
 }
+
+async function load(): Promise<void> {
+  const state = parseState(window.location.hash);
+  basin = state.basin;
+  applyStormMeta(null);
+  ensureMap();
+  const catalog = await archive.catalog();
+  seasons = catalog.seasons.map((entry) => entry.season).sort((a, b) => b - a);
+  if (seasons.length === 0) {
+    fail(t("tcHistoryEmpty"));
+    return;
+  }
+  await openState(state);
+}
+
+// The page's own writes replace the fragment and fire nothing; this is a
+// fragment edited by hand, or a step back or forward between such edits.
+window.addEventListener("hashchange", () => {
+  if (seasons.length === 0) return;
+  const state = parseState(window.location.hash);
+  const open = loaded?.entry;
+  if (open && state.storm !== null && (open.id === state.storm || open.atcf.includes(state.storm))) {
+    if (state.issue === null) return;
+    const index = loaded!.issues.findIndex((item) => issueKey(item) === state.issue);
+    if (index < 0) return;
+    linkedCard = true;
+    if (index !== issueIndex) setIssue(index);
+    else draw();
+    return;
+  }
+  void openState(state);
+});
 
 onThemeChange(() => {
   map?.setStyle(basemapStyle());

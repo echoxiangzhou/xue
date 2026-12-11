@@ -3,8 +3,8 @@
 // from the 0 °C isotherm's height over the ground, their labels and the
 // legend's key. The planes and the field are `precipphase.ts`; this is the
 // controller, wired up by `main.ts`.
+
 import type { GeoJSONSource, Map as MaplibreMap } from "maplibre-gl";
-import { firstSymbolLayerId } from "../../app/marks";
 import type { PageState } from "../../app/pagestate";
 import { cacheKey } from "../../app/planecache";
 import { makeSlot, type RasterSlot } from "../../app/rasterslot";
@@ -25,8 +25,10 @@ import { contourSmoothingCells } from "../../data/pressure";
 import { steppedPhaseGradient, steppedPhasePalette } from "../../derive/composite";
 import { type ContourStyle, ForecastLayer } from "../../render/layer";
 import { buildPhasePalette, phaseLegendGradient } from "../../render/palettes";
+import { firstSymbolLayerId } from "../../render/projection";
 import type { TileRect } from "../../render/tiles";
 import { type MessageKey, t } from "../../ui/i18n/i18n";
+import type { RunEnd, RunLifetime, Scope } from "../../ui/scope";
 import { isDark } from "../../ui/theme";
 import { formatTemperature } from "../../ui/units";
 import {
@@ -52,7 +54,6 @@ export interface PrecipPhaseDeps {
       PageState,
       | "activeFrameIndex"
       | "activeSession"
-      | "initializeSequence"
       | "layersAdded"
       | "manifest"
       | "mapStyleReady"
@@ -61,6 +62,9 @@ export interface PrecipPhaseDeps {
       | "requestedFrameIndex"
     >
   >;
+  /** The run lifetime (`scope.ts`): a phase field is taken up only
+   * into the run it was opened for. */
+  readonly runs: Pick<RunLifetime, "current">;
   readonly map: MaplibreMap;
   readonly view: ViewState;
   readonly slots: { readonly fill: RasterSlot };
@@ -74,7 +78,7 @@ export interface PrecipPhaseDeps {
   /** The total on screen for `session`, or null while it is drawn as it is. */
   readonly accumulationOn: (session: VariableSession) => object | null;
   readonly syncUrl: () => void;
-  readonly loadSession: (id: ForecastBundleId, sequence: number, role: "overlay") => Promise<VariableSession>;
+  readonly loadSession: (id: ForecastBundleId, run: Scope<RunEnd>, role: "overlay") => Promise<VariableSession>;
   readonly sendPrefetchWindow: (index: number) => void;
   readonly detachSlot: (slot: RasterSlot) => void;
   readonly configureSlotLayer: (slot: RasterSlot, session: VariableSession, overlay: boolean) => void;
@@ -240,11 +244,11 @@ export function createPrecipPhase(deps: PrecipPhaseDeps) {
   function openPhaseSlot(slot: RasterSlot, id: ForecastBundleId): void {
     if (slot.session?.id === id || slot.wantedKey === `open:${id}`) return;
     slot.wantedKey = `open:${id}`;
-    const sequence = deps.page.initializeSequence;
+    const scope = deps.runs.current();
     deps
-      .loadSession(id, sequence, "overlay")
+      .loadSession(id, scope, "overlay")
       .then((session) => {
-        if (sequence !== deps.page.initializeSequence || !deps.page.ready) return;
+        if (!scope.live || !deps.page.ready) return;
         if (slot.wantedKey !== `open:${id}`) return;
         slot.wantedKey = null;
         if (!precipPhase.on) return;

@@ -23,7 +23,7 @@ carry `.xue` containers ([`format.md`](format.md)), a legacy layout every
 decoder keeps reading: such a run plays from its containers, and
 `?backend=xue` asks for the container where an entry names both.
 
-## Why a profile
+## Rationale
 
 A player streams a bundle by range reads: one spatial tile of six frames
 at a time, a viewport as a few contiguous spans, one cell's series as one
@@ -39,7 +39,7 @@ store replaces it.)
 ## Layout
 
 Every bundle of one resolution tier of a run, a rolling window's round or a
-segment is one Zarr group, the **shared store**, `xue_profile` 2; one
+segment is one Zarr group, the shared store, `xue_profile` 2; one
 variable is one array in it, named by the variable's `id` (unique within a
 source). The coordinates sit beside the variables, written once for the
 store.
@@ -67,13 +67,34 @@ group documents and coordinate chunks repeated in every store (a GFS run
 shards). A shard the size of the array is one object read by range, as the
 container was, and its index is the whole index, read once.
 
+The flowchart below is one run directory's stores and objects as this
+profile names them, the shared store from the layout above and the series
+and column stores from their sections.
+
+```mermaid
+flowchart TD
+    run["‹model›.‹run›/"] --> b["bundles.zarr<br>zarr.json: group, xue_bundles"]
+    run --> h["bundles.half.zarr<br>the half tier, same shape"]
+    run --> s["‹bundle›.series.zarr<br>series store, profile 1"]
+    run --> col["columns.zarr<br>zarr.json: group, xue_columns"]
+    b --> v["‹variable id›/<br>zarr.json: array metadata"]
+    v --> sh["c/0/0/0<br>one shard: whole axis, whole grid"]
+    b --> co["time/ latitude/ longitude/<br>coordinate arrays"]
+    co --> cc["c/0<br>one chunk each"]
+    col --> ca["‹array id›/<br>levelled or surface array"]
+    ca --> cb["c/0/0/‹s›/0<br>one shard per band of rows"]
+```
+
 A reduced-resolution rendition is its own shared store,
 `bundles.<tier>.zarr`, written from the tier's decimated codes exactly as
-the full one is from the full codes. The ladder is per source
-(`SourceSpec.variant_factors`): every source has the half
-(`bundles.half.zarr`, the grid decimated by two), and the satellite disks
-add the quarter (`bundles.quarter.zarr`; 3000 → 1500 → 750 cells a side,
-the tile 64 → 32 → 16), each decimated from the full plane. The eighth
+the full one is from the full codes. The ladder is per source: the
+source's `variantFactors` in the registry document ([`registry.md`](registry.md#sources))
+lists the decimation factor of each reduced tier it publishes, 2 being the
+half (`bundles.half.zarr`) and 4 the quarter (`bundles.quarter.zarr`), and
+an empty list publishing the full store alone. Most sources list the half
+alone; some add the quarter, the satellite disks among them (3000 → 1500
+→ 750 cells a side, the tile 64 → 32 → 16). Every tier is decimated from the full plane. The reference
+encoder's `SourceSpec.variant_factors` is the same list. The eighth
 (`bundles.eighth.zarr`, decimation by eight) is still a valid tier that no
 source builds: a reader takes the tiers a bundle has from its manifest
 entry, so a store published with one still plays. Every rung is every
@@ -240,7 +261,10 @@ A shared store's `zarr.json`:
   Every array document of the store is repeated verbatim, so a client on an
   origin that cannot be listed (a plain HTTP bucket, where every store is
   served from) still discovers the arrays: `xr.open_zarr(url)` works with
-  no `consolidated=` argument and no directory listing. Its keys are in
+  no `consolidated=` argument and no directory listing. Pass
+  `zarr_format=3`: without it zarr-python also requests the Zarr v2
+  documents (`.zgroup`, `.zattrs`, `.zmetadata`), which no store of this
+  profile has, so every open costs three 404s. The block's keys are in
   this order: every variable array, bundle by bundle in `xue_bundles` order
   and within a bundle in its `variables` order; then the primary
   coordinates `time`, `latitude`, `longitude`, `y`, `x`, `crs`, those some
@@ -248,11 +272,17 @@ A shared store's `zarr.json`:
   names it (`time_<bundle id>`, `latitude_<family>`, `longitude_<family>`,
   `y_<family>`, `x_<family>` within one bundle).
 - Key order is part of the bytes. The document is serialized as every
-  document of the profile is: JSON with two-space indentation, one member
-  or element per line, `": "` after a key, non-ASCII characters as raw
-  UTF-8, and a trailing newline — Python's `json.dumps(document, indent=2,
-  ensure_ascii=False) + "\n"` (`zarrstore._dump_json`), mirrored by the
-  native encoder's writer for the array and group documents alike.
+  document of the profile is: UTF-8 JSON, members in the document's own
+  order, two-space indentation per level, one member or element per line,
+  `,` ending every line but a container's last, `": "` after a key, an
+  empty object or array as `{}` / `[]` on one line, strings escaped only
+  where JSON requires it (`\"`, `\\` and control characters; non-ASCII
+  characters as raw UTF-8), an integer without a decimal point, a float as
+  the shortest decimal that reads back to the same double in Python's
+  spelling (`0.5`, `1e-05`), and a trailing newline. Non-normative
+  reference: Python's `json.dumps(document, indent=2, ensure_ascii=False)
+  + "\n"` (`zarrstore._dump_json`) writes exactly this, and the native
+  encoder's writer mirrors it for the array and group documents alike.
 - It is written last, after every array, and its CRC-32 is the store's
   `crc32` — the `?v=` every object of the store is fetched under — and the
   `crc32` of every manifest entry that names the store. It covers every
@@ -365,37 +395,78 @@ exists for its attributes, the CF grid mapping, which xarray and rioxarray read:
 | `longitude_of_central_meridian` | `centralMeridian` |
 | `standard_parallel` | `[standardParallel1, standardParallel2]` |
 | `earth_radius` | `radius` |
-| `crs_wkt` | the same projection as WKT2, in the one spelling `reproject.LambertConformal.wkt` writes, each number as its shortest round trip, so that writers agree on the bytes |
+| `crs_wkt` | the same projection as WKT2, in the one spelling below, so that writers agree on the bytes |
 
-The attributes come in this order. Whatever the grid, a dimension's coordinate
+The attributes come in this order. `crs_wkt` is the following text on one
+line, without the line breaks shown here, `{radius}`, `{origin}`,
+`{meridian}`, `{first}` and `{second}` being `radius`, `latitudeOfOrigin`,
+`centralMeridian`, `standardParallel1` and `standardParallel2`, each
+written as the shortest decimal that reads back to the same double, with
+`.0` on an integral value (`6371229.0`, `38.5`, `-97.5`):
+
+```
+PROJCRS["Lambert Conic Conformal on a sphere",BASEGEOGCRS["Sphere",
+DATUM["Sphere",ELLIPSOID["Sphere",{radius},0,LENGTHUNIT["metre",1]]],
+PRIMEM["Greenwich",0,ANGLEUNIT["degree",0.0174532925199433]]],
+CONVERSION["Lambert Conic Conformal (2SP)",
+METHOD["Lambert Conic Conformal (2SP)",ID["EPSG",9802]],
+PARAMETER["Latitude of false origin",{origin},ANGLEUNIT["degree",0.0174532925199433]],
+PARAMETER["Longitude of false origin",{meridian},ANGLEUNIT["degree",0.0174532925199433]],
+PARAMETER["Latitude of 1st standard parallel",{first},ANGLEUNIT["degree",0.0174532925199433]],
+PARAMETER["Latitude of 2nd standard parallel",{second},ANGLEUNIT["degree",0.0174532925199433]],
+PARAMETER["Easting at false origin",0,LENGTHUNIT["metre",1]],
+PARAMETER["Northing at false origin",0,LENGTHUNIT["metre",1]]],
+CS[Cartesian,2],
+AXIS["easting",east,ORDER[1],LENGTHUNIT["metre",1]],
+AXIS["northing",north,ORDER[2],LENGTHUNIT["metre",1]]]
+```
+
+Non-normative reference: `reproject.LambertConformal.wkt` in the reference
+encoder.
+ Whatever the grid, a dimension's coordinate
 array follows these rules.
 
-- The **primary coordinates** `time`, `latitude` and `longitude`, or `y` and
+- The primary coordinates `time`, `latitude` and `longitude`, or `y` and
   `x` on a source published on a projection, are the run's axis and the source's
   primary grid at the store's tier. They are written once per store.
 - A bundle whose time axis is cut by a rule of its own takes the dimension
   `time_<bundle id>`, and the store carries a coordinate array of that name
   with that bundle's axis (same encoding as `time`). The rules are the three
   by which the encoder cuts a bundle's axis: a published scalar whose
-  series has no analysis frame (`discover.analysis_optional_ids`: a
-  de-accumulated, de-averaged or window-differenced rate, an interval
-  maximum such as `gust`,
-  a field the source writes only from a later hour, such as CMA GRAPES
-  GEPS's 24-hour precipitation probabilities from +24 h, whose axis starts
-  there), a published scalar read from a field the source writes only every
-  so many hours (the source's `variableStepHours`: ECMWF's 24-hour
+  series has no analysis frame (below), a published scalar read from a
+  field the source writes only every so many hours (the source's `variableStepHours`: ECMWF's 24-hour
   precipitation probabilities, one window ending every 12 hours from +24 h
   on a three- and six-hourly run, whose axis is the run's thinned to those
   hours), and a static field (the terrain, one frame at the analysis). A
   reader takes a bundle's frames at the times its own axis lists and has no
   frame of it between them.
+
+  A published scalar's series has no analysis frame when any of these
+  holds, its inputs being the source records it is read from (its own
+  record; for `prate`, the first input of its derivation the source lists;
+  for the rate of an `intervalPrecipitationPairs` pair, that pair's total):
+  it is `prate` on a source whose precipitation flag is
+  `accumulatedPrecipitation`, `averagedPrecipitation` or
+  `windowedPrecipitation` (a de-accumulated, de-averaged or
+  window-differenced rate); one of its inputs is in the source's
+  `optionalAtAnalysis` (how an interval maximum such as `gust`, and an
+  `intervalPrecipitation` source's rate and radiation, qualify); or one of
+  its inputs is in `variableFirstHours`, written only from a later hour
+  (CMA GRAPES GEPS's 24-hour precipitation probabilities from +24 h, whose
+  axis starts there). Non-normative reference:
+  `discover.analysis_optional_ids`.
 - A bundle on a grid family of its own takes `latitude_<family>` and
-  `longitude_<family>`, `<family>` being exactly the string
-  `discover.bundle_grid_family` returns for it: the id of the companion
-  file family its inputs are read from (`pgb`, the CFSv2 pressure levels on
-  their 1° grid, so `latitude_pgb`). Every bundle of one family shares the
-  pair, as the primary grid's bundles share `latitude` / `longitude`. A
-  family id matches `^[a-z][a-z0-9]*$`.
+  `longitude_<family>`. Its family is the `id` of the source's
+  `companionFiles` entry that lists every one of its inputs (a scalar's
+  record, a vector's members, a derivation's inputs, a composite's
+  channels) and has a grid of its own (a `productionGrid`); a bundle whose inputs are all in the
+  primary file, or in a companion family that shares the source's grid, is
+  on the primary grid, and a bundle whose inputs span two grids is a
+  registry error. So the CFSv2 pressure levels on their 1° grid are the
+  family `pgb`, and their bundles take `latitude_pgb`. Every bundle of one
+  family shares the pair, as the primary grid's bundles share `latitude` /
+  `longitude`. A family id matches `^[a-z][a-z0-9]*$`. Non-normative
+  reference: `discover.bundle_grid_family`.
 - The decision is the rule, not a comparison of axes, so it is a function of
   the source registry and the bundle id alone
   (`discover.store_dimensions`): a rate gets `time_prate` even on a build
@@ -421,7 +492,7 @@ The manifest's shape, schema v5, is
 [`schemas/manifest.schema.json`](schemas/manifest.schema.json), which is
 normative. The shell checks it with the generated validator before the
 rules a schema cannot say; the three hand validators
-(`xuebuild/manifest.py`, `encode/manifest.rs`, `web/src/data/manifest.ts`)
+(`xuebuild/manifest.py`, `encode/manifest.rs`, `web/src/data/runmanifest.ts`)
 hold the rules below, the registered dataset and the core set, and
 `tests/test_schemas.py` holds the writers' manifests to the schema. A
 manifest entry's `zarr` descriptor is
@@ -431,9 +502,9 @@ unchanged in shape: `{path, byteLength, crc32}`, or the segmented form
 - `path` names the shared store of the entry's tier: `bundles.zarr` on the
   bundle, `bundles.half.zarr` on its half variant, and so on. Every entry of
   a tier carries the same path. The validators (`xuebuild/manifest.py`,
-  `rust/xue/src/encode/manifest.rs`, `web/src/data/manifest.ts`) exempt exactly
+  `rust/xue/src/encode/manifest.rs`, `web/src/data/runmanifest.ts`) exempt exactly
   these paths from the duplicate-path rule: a map store's path, or a
-  segment's, whose **final path component** is exactly `bundles.zarr` or
+  segment's, whose final path component is exactly `bundles.zarr` or
   `bundles.<tier>.zarr`, `<tier>` a non-empty run of lowercase ASCII
   letters other than `series` (any such tier, not only `half`, `quarter`
   and `eighth`). Every other path — a container, a series store (so
@@ -458,8 +529,8 @@ round of a rolling window have none.
 
 **Fan-out and assembly.** A publish built one bundle group per job
 (`build-bin --bundles`) writes, in each job, its bundles' arrays and
-coordinates into the run's `bundles[.<tier>].zarr/` and a **partial group
-document** `bundles[.<tier>].zarr/zarr.part.<first bundle id>.json` — the
+coordinates into the run's `bundles[.<tier>].zarr/` and a partial group
+document `bundles[.<tier>].zarr/zarr.part.<first bundle id>.json` — the
 group document above over that job's bundles alone, its first bundle (in
 manifest order) naming it — and no `zarr.json`. The job's partial manifest
 carries the part's CRC-32 as `crc32`. Parts are local: the uploads exclude
@@ -487,7 +558,7 @@ What a player needs from a store, in the order it needs it. The frontend's
 own reader (`web/src/decode/zarr/`) is one implementation; the rules are the
 profile's.
 
-1. The group. A reader opens a bundle by **(store, bundle id)**: the
+1. The group. A reader opens a bundle by (store, bundle id): the
    store path from the bundle's manifest entry, and the entry's `variable`.
    Fetch `zarr.json` at the store's root under the entry's `?v=`. On
    `xue_profile` 2, `attributes.xue_bundles[<bundle id>]` is the bundle
@@ -526,7 +597,7 @@ profile's.
    frame within the chunk `index mod timeChunk`. The time chunk is fixed at
    six on a regular grid and may straddle two of the container's groups
    (GFS: from the change of step at 120 h on); a reader never consults the
-   container's grouping. The time chunk lives in shard `floor(timeChunk ×
+   container's grouping. The time chunk is in shard `floor(timeChunk ×
    timeChunk / shardFrames)` (shard 0 on a store this revision writes) as
    the object `c/<shard>/0/0`, and its tiles are the `tileCount`
    consecutive index entries from position `((timeChunk × timeChunk) mod
@@ -575,7 +646,7 @@ count.
 
 ## Series store
 
-A **series store** is the same bundle's quantized codes cut for the other
+A series store is the same bundle's quantized codes cut for the other
 access pattern: one cell's whole series. It is a one-bundle store
 (profile 1) except for the geometry of its arrays, so every rule above
 applies unchanged; it is never shared, one bundle per store.
@@ -662,7 +733,7 @@ for.
 A rolling window (radar, satellite, the aurora nowcast) is rebuilt every few
 minutes, but between two rounds only its newest frames change. Its map
 stores are therefore published cut along time: each resolution tier's
-shared store is cut into **shared segments**, every one an ordinary shared
+shared store is cut into shared segments, every one an ordinary shared
 store under this profile, and each bundle's segments' axes concatenate into
 the bundle's.
 
@@ -737,7 +808,7 @@ window's posters and its `window.json` stay in the round's directory.
 
 ## Polar store
 
-A **polar store** carries radar sweeps in the radar's own coordinates — one
+A polar store carries radar sweeps in the radar's own coordinates — one
 row per beam, one column per range gate — instead of a latitude-longitude
 grid. It is the profile's second branch and the one a single-site radar
 product writes ([`nexrad.md`](nexrad.md)); it has no `.xue` counterpart and
@@ -746,10 +817,10 @@ is never derived from a bundle. Everything in "Array metadata" and
 index, the codecs and the reading of an inner chunk are the same; the
 dimensions, the chunking and the attributes are its own.
 
-- A store is one product over one or more **rounds**, the intervals a
-  product delivers its sweeps in. A polar store is never shared. A **round store** holds one round,
+- A store is one product over one or more rounds, the intervals a
+  product delivers its sweeps in. A polar store is never shared. A round store holds one round,
   `<round directory>/<product>.zarr` (`nexrad.202610050805/n0b.zarr`); a
-  **window store** holds every round of a closed window, one store per
+  window store holds every round of a closed window, one store per
   product for the whole of it (a showcase case's, `nexrad.md` §1). The
   group's attributes carry a `xue_polar` block in place of `xue` and
   `xue_profile`; its `version` is this branch's version, `1`. A reader
@@ -777,7 +848,7 @@ dimensions, the chunking and the attributes are its own.
   `index_location` and the never-written pair are as above.
 - `fill_value` is `0`.
 - Codes. A sweep's codes are its source's own, unchanged: a linear codebook
-  over a contiguous run of codes plus **reserved codes** that carry a state
+  over a contiguous run of codes plus reserved codes that carry a state
   rather than a value. The data array's attributes declare both, in their
   own `xue_polar` block:
 
@@ -839,7 +910,7 @@ dimensions, the chunking and the attributes are its own.
 
 ## Network store
 
-A **network store** carries a quantity that lives on the reaches of a
+A network store carries a quantity defined on the reaches of a
 river network — one value per reach per frame — instead of on a grid. It
 is the profile's third branch and the one a river case writes
 ([`river.md`](river.md)); it has no `.xue` counterpart and is never
@@ -850,7 +921,7 @@ otherwise: the shard, the index, the codecs and the reading of an inner
 chunk are the same; the dimensions, the chunking and the attributes are
 its own.
 
-- A store holds one **track**: one product over one run of frames, an
+- A store holds one track: one product over one run of frames, an
   analysis window or one forecast cycle. A network store is never shared. The group's attributes carry a
   `xue_network` block in place of `xue` and `xue_profile`; its `version` is
   this branch's version, `1`. A reader tells the branches apart by which
@@ -931,7 +1002,7 @@ centroid of each line (a 2^16 grid over the network's extent), and cut
 into row groups of exactly `rowGroupRows` rows (4096), the last one
 shorter, zstd-compressed. Row group `g` holds rows `[g × rowGroupRows,
 (g + 1) × rowGroupRows)`, the reaches of the store's feature chunk `g`, so
-a reader that wants one area reads the row groups whose `bbox` statistics
+a reader that needs one area reads the row groups whose `bbox` statistics
 meet it and then exactly the matching inner chunks, and a reader that has
 a row from a click knows the chunk without a lookup.
 
@@ -950,7 +1021,7 @@ reach's row group.
 
 ## Column store
 
-A **column store** carries a forecast run's isobaric families and the
+A column store carries a forecast run's isobaric families and the
 surface fields a profile stands on, cut so that one cell's column, every
 level over the whole axis, is one chunk per quantity. It is the profile's
 fourth branch. It is cut from the codes of the run's published stores and
@@ -971,10 +1042,10 @@ except where this section says otherwise.
   the branches apart by which block is present and refuses a group carrying
   more than one, or a `version` it does not implement.
 
-**Arrays.** An array is one quantity. A **levelled** array
+**Arrays.** An array is one quantity. A levelled array
 holds it on several isobaric surfaces, shape `[frameCount, levelCount,
 height, width]`, `dimension_names` `["time", "level", "latitude",
-"longitude"]`. A **surface** array holds one field that has no level, shape
+"longitude"]`. A surface array holds one field that has no level, shape
 `[frameCount, height, width]`, `dimension_names` `["time", "latitude",
 "longitude"]`. An array on a time axis other than the store's has the
 dimension `time_<array>` in place of `time`, and a levelled array whose
@@ -1071,7 +1142,7 @@ grids; a run on a projected grid has no column store.
 - `levels` is present on a levelled array and only there: positive integers
   in hPa, strictly descending. `members` is index for index with it. A
   surface array has exactly one member.
-- A member names the **bundle** its codes come from, which is the id a reader
+- A member names the bundle its codes come from, which is the id a reader
   asks by, and carries that bundle's `variable` object verbatim ("Metadata
   JSON"), codebook included: on a `uint16` array the series store's variable,
   its sixteen-bit `quantization` with it. The codebooks of one array's levels may differ

@@ -30,13 +30,18 @@ const LABELS_TIMEOUT_MS = 5_000;
 export interface GifCaption {
   /** The variable's name, `Precipitation Rate`. */
   title: string;
-  /** The model and code line, `GFS / PRATE SFC`. */
+  /** The model and code line, `GFS / PRATE SFC`, with the cycle for a
+   * forecast. */
   code: string;
   /** The frame's stamp: lead and valid time. */
   stamp: string;
   /** A showcase case's caption at the frame's valid time, drawn as a
    * subtitle over the stamp; absent or empty, none. */
   subtitle?: string;
+  /** A swipe comparison on the map: where the split sits, as a fraction
+   * of the width, and what each side is. The page's handle and tags are
+   * not on the map's canvas, so the file draws its own. */
+  sides?: { split: number; a: string; b: string } | null;
 }
 
 export interface GifHost {
@@ -170,14 +175,25 @@ export function drawCaption(context: CanvasRenderingContext2D, caption: GifCapti
   const mono = getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() || "monospace";
   context.save();
   context.textBaseline = "top";
-  // White on a dark shadow reads over a pale basemap and a dark one alike.
-  context.fillStyle = "#fff";
-  context.shadowColor = "rgba(0, 0, 0, 0.75)";
-  context.shadowBlur = Math.round(unit / 3);
-  context.font = `600 ${Math.round(unit * 1.5)}px system-ui, sans-serif`;
-  context.fillText(caption.title, pad, pad);
-  context.font = `500 ${unit}px ${mono}`;
-  context.fillText(caption.code, pad, pad + Math.round(unit * 1.9));
+  // The title floats on the map, so it takes the ink the page's own map
+  // labels take over this basemap (--map-ink, from data-ground): dark with a
+  // pale halo over a light ground, white with a dark one over a dark ground.
+  const { ink, halo } = captionInk(context);
+  const blur = Math.max(2, Math.round(unit / 3));
+  const header = () => {
+    context.font = `600 ${Math.round(unit * 1.5)}px system-ui, sans-serif`;
+    context.fillText(caption.title, pad, pad);
+    context.font = `500 ${unit}px ${mono}`;
+    context.fillText(caption.code, pad, pad + Math.round(unit * 1.9));
+  };
+  context.fillStyle = ink;
+  context.shadowColor = halo;
+  // Twice, as the page's label shadow stacks two blurs: one alone is too
+  // faint to lift the words off busy ground.
+  context.shadowBlur = blur * 2;
+  header();
+  context.shadowBlur = blur;
+  header();
   // The stamp and the credits sit on one strip along the bottom edge.
   const strip = Math.round(unit * 2.2);
   context.shadowBlur = 0;
@@ -194,7 +210,64 @@ export function drawCaption(context: CanvasRenderingContext2D, caption: GifCapti
   while (line.length > 8 && context.measureText(line).width > room) line = `${line.slice(0, -2)}…`;
   context.fillText(line, width - pad, height - strip / 2);
   if (caption.subtitle) drawSubtitle(context, caption.subtitle, unit, height - strip - pad);
+  if (caption.sides) drawSides(context, caption.sides, unit, height - strip);
   context.restore();
+}
+
+/** A swipe's split down the picture, and each side's tag beside it just
+ * above the stamp strip (`bottom`), white on the strip's scrim: A's ending
+ * left of the line, B's starting right of it, as on screen. */
+function drawSides(
+  context: CanvasRenderingContext2D,
+  sides: { split: number; a: string; b: string },
+  unit: number,
+  bottom: number,
+): void {
+  const { width } = context.canvas;
+  const x = Math.round(sides.split * width);
+  const line = Math.max(2, Math.round(unit / 6));
+  context.shadowBlur = 0;
+  context.fillStyle = "rgba(0, 0, 0, 0.35)";
+  context.fillRect(x - line, 0, line * 2, bottom);
+  context.fillStyle = "#fff";
+  context.fillRect(x - Math.floor(line / 2), 0, line, bottom);
+  const size = Math.round(unit * 0.9);
+  context.font = `500 ${size}px ${getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() || "monospace"}`;
+  context.textBaseline = "middle";
+  const gap = Math.round(unit * 0.6);
+  const padX = Math.round(size * 0.5);
+  const boxHeight = Math.round(size * 1.7);
+  const middle = bottom - gap - boxHeight / 2;
+  const tag = (text: string, side: "a" | "b") => {
+    const room = (side === "a" ? x : width - x) - gap * 2 - padX * 2;
+    let label = text;
+    while (label.length > 4 && context.measureText(label).width > room) label = `${label.slice(0, -2)}…`;
+    if (room <= 0) return;
+    const textWidth = context.measureText(label).width;
+    const left = side === "a" ? x - gap - textWidth - padX * 2 : x + gap;
+    context.fillStyle = "rgba(0, 0, 0, 0.55)";
+    context.fillRect(left, middle - boxHeight / 2, textWidth + padX * 2, boxHeight);
+    context.fillStyle = "#fff";
+    context.textAlign = "left";
+    context.fillText(label, left + padX, middle);
+  };
+  tag(sides.a, "a");
+  tag(sides.b, "b");
+}
+
+/** The over-map ink of the page at this moment and a halo to set it off:
+ * the canvas reads the colour back as `#rrggbb` or `rgba(…)`. */
+function captionInk(context: CanvasRenderingContext2D): { ink: string; halo: string } {
+  const declared = getComputedStyle(document.body).getPropertyValue("--map-ink").trim();
+  context.fillStyle = "#fff";
+  if (declared) context.fillStyle = declared;
+  const ink = String(context.fillStyle);
+  const hex = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(ink);
+  const [r = 255, g = 255, b = 255] = hex
+    ? hex.slice(1).map((part) => Number.parseInt(part, 16))
+    : (ink.match(/[\d.]+/g) ?? []).map(Number);
+  const light = 0.2126 * r + 0.7152 * g + 0.0722 * b > 128;
+  return { ink, halo: light ? "rgba(0, 0, 0, 0.75)" : "rgba(243, 239, 230, 0.95)" };
 }
 
 /** The subtitle, centred over the stamp strip with its foot at `bottom`:

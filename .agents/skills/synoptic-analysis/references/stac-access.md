@@ -1,7 +1,8 @@
 # Reading the catalog and the stores by hand
 
-Everything is a plain file with open CORS under
-`https://dataset.ringsaturn.me/xue/`. No API, no key, no listing: you
+Everything is a plain file under `https://dataset.ringsaturn.me/xue/`,
+readable by any program (CORS headers go only to the project's own sites,
+so a browser page elsewhere cannot fetch it). No API, no key, no listing: you
 must know a path or follow links.
 
 ## Documents
@@ -11,8 +12,10 @@ catalog.json                       root; `child` links to every Collection
 <source>/collection.json           one per source; `xue:live` names the run, `item` -> item.json
 <source>/item.json                 the live run's Item (stable path; hrefs are ../<source>.<run>/…)
 <source>.<run>/item.json           the run's own Item, beside manifest.json (gone when superseded)
-<source>.<run>/<HHMM>/item.json    one round of a rolling window (mrms, jma, cma, satellites)
-<product>/item.json                sounding / airport / tc live Item; assets `index` + the data file(s)
+<source>.<run>/<HHMM>/               one round of a rolling window (radars, satellites, aurora): manifest and
+                                   stores, no Item of its own; the live Item is the newest round's, relocated
+<product>/item.json                a point product's live Item (sounding, airport, synop, aq, fire, alerts,
+                                   tc); assets `index` + the data file(s)
 showcase/collection.json           historical cases; showcase/<case>/item.json
 latest.json, latest-<source>.json  the raw live pointer the viewer polls (run, runTime, manifestPath, manifestCrc32)
 ```
@@ -35,7 +38,7 @@ for a whole-hemisphere overview at a quarter of the bytes.
 
 A run's bundles of one tier share one Zarr v3 group, `bundles.zarr/`
 (`bundles.half.zarr/`, …), with inline consolidated metadata, so
-`xarray.open_zarr(url, consolidated=True)` opens it over HTTP with no
+`xarray.open_zarr(url, zarr_format=3, consolidated=True)` opens it over HTTP with no
 listing; every bundle's asset has that href and names itself in
 `xue:bundle`, and the arrays are named by variable (`tmp2m`, `ugrd10m`).
 Runs published earlier have one group per bundle, `<bundle>.zarr/`.
@@ -147,7 +150,7 @@ class XueDelta(ArrayArrayCodec):
 
 register_codec("xue.delta", XueDelta)
 
-ds = xr.open_zarr("https://dataset.ringsaturn.me/xue/gfs.2026112518/columns.zarr", consolidated=True)
+ds = xr.open_zarr("https://dataset.ringsaturn.me/xue/gfs.2026112518/columns.zarr", zarr_format=3, consolidated=True)
 cell = ds.sel(latitude=35.7, longitude=139.7, method="nearest").load()  # one block per array
 for a in ds.attrs["xue_columns"]["arrays"]:
     if "levels" in a:  # per-level codebooks: dequantize by member
@@ -167,7 +170,7 @@ import pystac, xarray as xr
 
 cat = pystac.Catalog.from_file("https://dataset.ringsaturn.me/xue/catalog.json")
 item = next(cat.get_child("ecmwf").get_items())
-ds = xr.open_zarr(item.assets["hgt500"].get_absolute_href(), consolidated=True)["hgt500"]
+ds = xr.open_zarr(item.assets["hgt500"].get_absolute_href(), zarr_format=3, consolidated=True)["hgt500"]
 ```
 
 ## Point products by Range

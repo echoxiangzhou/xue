@@ -34,7 +34,7 @@ cross-language golden tests.
 ## Design Summary
 
 The format targets a product that animates a complete global forecast
-(steps of one to six hours out to 240 hours, changing step partway through
+(steps of one to six hours out to 384 hours, changing step partway through
 the range) with continuous playback and timeline scrubbing. For one
 121-frame GFS run, per-frame raster PMTiles for two variables measured
 3,205.87 MB against 137.73 MB of source GRIB. Xue stores each variable as
@@ -215,11 +215,11 @@ validates predictor reconstruction.
 
 #### `variableId` is file-local
 
-`variableId` is a handle, not a name: it ties an index entry to one variable
+`variableId` is a file-local handle: it ties an index entry to one variable
 descriptor in this file's metadata. It must be 1–255 and unique within the
 file, and every id an index entry names must appear in the file's
 `variables`; there is no global table to check it against, and a decoder
-must not carry one. What a variable is lives in the metadata: its
+must not carry one. A variable's identity is in the metadata: its
 `parameter` block (see [`bundle.md`](bundle.md), "Variable Identity") and its
 `id` string.
 
@@ -303,7 +303,7 @@ since residuals wrap modulo 256, but a larger residual and a
 worse-compressing one. Splitting costs at most one extra RAW anchor per
 segment boundary per variable.
 
-Segment-aligned grouping is an encoder rule, not a decode-time invariant. A
+Segment-aligned grouping is an encoder rule. A
 decoder validates the dependency structure recorded in the index (see Error
 Handling) and never needs to derive segments; a group that straddled a
 boundary would still reconstruct exactly and is not rejected.
@@ -468,7 +468,7 @@ modulo-256 residual arithmetic are shared with v1 and are not repeated here.
 +------------------------------+ fileSize
 ```
 
-Tiling is a storage property, not a dataset property: the grid, the time
+Tiling changes only the storage: the grid, the time
 axis, the variable identities and the codebooks are unchanged, so the
 metadata JSON is byte-for-byte what a v1 file of the same data would carry
 and the tiling appears only in the binary index.
@@ -701,7 +701,7 @@ naming") with `.xue`: `tmp2m.xue`, `wind10m.xue`, `tmp2m.half.xue`. A run's
 whole-file CRC-32) where one was written, beside or instead of its store;
 the manifest and the `latest.json` pointer are delivery concerns defined by
 the reference implementations (`xuebuild/manifest.py`,
-`web/src/data/manifest.ts`), not by this container spec.
+`web/src/data/runmanifest.ts`), not by this container spec.
 
 ### Retired artifacts readers still accept
 

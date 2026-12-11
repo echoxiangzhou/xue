@@ -63,7 +63,7 @@ Browser (`web/src/decode/zarr/`, the default channel unless `?backend=xue`):
 
 - Fallback order: store by ranges → `.xue` by ranges → `.xue` whole → store
   by whole objects (only when there is no container). Probes stream or fail.
-- `decode/zarr/worker.ts` speaks the `worker.ts` protocol. The format is read in
+- `decode/zarr/worker.ts` implements the `worker.ts` protocol. The format is read in
   wasm (`rust/xue/src/zarr.rs` through `rust/xue-wasm`): the group and array
   documents, the CRC-32C-checked index once per shard, the span of a
   frame's tile (a chunk may straddle container groups), the decoded tiles of
@@ -71,7 +71,7 @@ Browser (`web/src/decode/zarr/`, the default channel unless `?backend=xue`):
   series. `store.ts`
   coalesces one shard's ranges per microtask (gap ≤ 64 KB), keeps at most
   sixteen of a worker's requests on the wire, and asks again (after 250 ms,
-  then 1 s) for one that died there: every request to the origin rides one
+  then 1 s) for one that failed there: every request to the origin shares one
   HTTP/2 connection, and an edge that closes it takes all of them at once.
   A request that goes quiet — no response, or no further piece of its body,
   for ten seconds — is aborted and asked again the same way. A request on a
@@ -94,18 +94,20 @@ Browser (`web/src/decode/zarr/`, the default channel unless `?backend=xue`):
   (`budget.ts::zarrPayloadBudgetBytes`), bounding memory by the prefetch
   window rather than the axis; a decode re-fetches what eviction took.
 - A tab that refuses a live manifest or cannot open a live store reloads
-  once per manifest (`primaryswitch.ts::reloadForNewerShell`), the insurance behind
+  once per manifest (`primaryswitch.ts::reloadForNewerShell`), the fallback behind
   shell-first deploys.
 - `tests/web/zarr.test.ts` holds frames and series byte-identical to the
   `.xue` path; `npm run measure:backends` compares backends.
 
 ## STAC catalog (`xuebuild/stac.py`)
 
-A static STAC 1.1.0 catalog beside the shell's JSON; the frontend never
-reads it. [stac.md](../stac.md) defines the documents, including the point
-products'.
+A static STAC 1.1.0 catalog beside the shell's JSON. The frontend opens
+runs, cases and point products from its Items, with the pointer and the
+manifest as the fallback (`web/src/data/stacfetch.ts`,
+[frontend.md](frontend.md)). [stac.md](../stac.md)
+defines the documents, including the point products'.
 
-- Every document is a **pure function** of the manifest (or a point
+- Every document is a pure function of the manifest (or a point
   product's `index.json`), the catalog row and `sources.py`: no timestamps,
   no hosts, relative links. So the split-build and top-up identity tests
   cover them.
@@ -125,15 +127,12 @@ products'.
 
 ## Data API (`rust/xue-worker`)
 
-The endpoint contract is [api.md](../api.md). Production runs the crate as
-the native `xue-api-server` on a self-hosted origin behind a Cloudflare
-Tunnel ([api-origin.md](api-origin.md)); no Worker is deployed, and the
-Workers build runs only under `wrangler dev`. What follows is how the crate
-is built; the Worker-specific parts (R2 binding, `wrangler dev`, upload
-size) apply to that build only.
+The endpoint contract is [api.md](../api.md). The crate is the native
+`xue-api-server`, run on a self-hosted origin behind a Cloudflare Tunnel
+([api-origin.md](api-origin.md)). What follows is how the crate is built.
 
-- Resolves Collection → pointer → manifest, reads stores by R2 range
-  (`DATA` binding) and decodes with the crate's `decode_chunk`.
+- Resolves Collection → pointer → manifest, reads stores by ranged GETs of
+  the public origin and decodes with the crate's `decode_chunk`.
 - The point products go through `products.rs` (pointer → index, the
   `issue=` pin, the spatial selection, one cached range read per station)
   and a module per product (`sounding.rs`, `airport.rs`, `synop.rs`,
@@ -143,28 +142,34 @@ size) apply to that build only.
   to a product's schema that regenerates a golden also runs these tests.
   Adding a product is a `PRODUCTS` row plus a module; the routes are
   listed in `route.rs`.
-- Read geometry lives IO-free in `rust/xue/src/zarr.rs`, held to
+- Read geometry is kept IO-free in `rust/xue/src/zarr.rs`, held to
   [zarr-profile.md](../zarr-profile.md). The browser reads through the same
   code (`rust/xue-wasm/src/zarr.rs`); it keeps the requests and the cache of
   compressed chunks. A point read and the browser's series share the cell
   arithmetic (`tile_cell`) and the chunk decode (`decode_inner_chunk`).
-- The binding is `remote: true` (honoured by `wrangler dev` only), so
-  `make api-dev` runs locally against the real bucket; `make api-dev-cdn`
-  (`DATA_SOURCE=cdn`) reads the public origin when the network blocks that.
 - `timezone.rs` answers the point's IANA zone from `tzf-rs` with its
-  bundled polygon file compiled into the wasm. That file is most of the
-  upload (4.8 MiB uncompressed per `wrangler deploy --dry-run`, against a
-  64 MiB limit on every plan; only the uncompressed size counts). The
-  finder opens on the first point request of an isolate, not at startup,
-  so the 1 s startup limit is untouched.
-- Only `runtime.rs` and the framing half of `error.rs` touch the Workers
-  runtime; `route.rs` and the handlers return plain values, so `cargo test
-  -p xue-worker` runs them natively over the web fixtures through an
-  in-memory `Data` that logs every read.
+  bundled polygon file compiled into the binary. The finder opens on the
+  first point request, not at startup.
+- `route.rs` and the handlers return plain values and only `server.rs`
+  frames them, so `cargo test -p xue-worker` runs them over the web
+  fixtures through an in-memory `Data` that logs every read.
 
 ## Uploads to R2 (`scripts/aws-config`)
 
 All uploads go through the AWS CLI (`$(S3)` in `mk/r2.mk`).
+
+The flowchart below is the order of a fanned-out run's upload in
+`mk/r2.mk`, from the store objects to the pointer and the live Item.
+
+```mermaid
+flowchart TD
+    A["upload-r2-bundles<br>store objects, immutable"] --> B["check-pointer<br>pointer matches the manifest"]
+    B --> C["manifest.json and<br>the run's item.json"]
+    C --> D["check-live-item<br>live Item names the pointer's run"]
+    D --> E["xue collection-runs<br>xue:runs from the bucket's Collection"]
+    E --> F["the pointer, latest.json or<br>latest-‹source›.json"]
+    F --> G["‹source›/item.json and<br>‹source›/collection.json"]
+```
 
 - **One operation per object.** R2 bills each multipart step as Class A, and
   the CLI's 8 MiB default split large shards into ~7. `AWS_CONFIG_FILE`
@@ -173,9 +178,11 @@ All uploads go through the AWS CLI (`$(S3)` in `mk/r2.mk`).
   workflows' credential probe is a `head-object` (Class B), not a listing.
 - **Order:** `upload-r2-bundles` (artifacts), then `upload-r2-manifest`
   (`check-pointer`, manifest + run Item, then `upload-r2-pointer`);
-  `upload-r2` is both. The pointer goes last because it takes the run live;
-  `check-pointer` refuses a pointer that names another run or whose CRC32
-  disagrees with the manifest on disk.
+  `upload-r2` is both. The pointer and the live Item go last because they
+  take the run live; `check-pointer` refuses a pointer that names another run
+  or whose CRC32 disagrees with the manifest on disk, or whose live Item on
+  disk is missing or names another run (`check-live-item`,
+  [publishing.md](publishing.md#the-pointer-and-the-live-item)).
 - **`columns.zarr`** goes up by `make cut-columns` in the run's `columns` job,
   before finalize: the store's objects (immutable; the group document carries
   every shard's CRC-32, so a changed cut is a new `?v=`) and their edge
@@ -190,7 +197,11 @@ All uploads go through the AWS CLI (`$(S3)` in `mk/r2.mk`).
   Cloudflare's 512 MB cache limit per object (up to ~140 MB, a few GB per run)
   by sharding along latitude.
 - **`prune-r2`** runs in its own job after a successful finalize, six minutes
-  late: open pages poll the pointer every five minutes, so one poll has happened
-  by then; a page that missed it keeps reading the old run until its next one.
+  late: open pages poll the live Item (or the pointer) every five minutes, so one
+  poll has happened by then; a page that missed it keeps reading the old run until its next one.
+  A forecast source keeps two runs (the workflow's `keep`), and the prune never
+  deletes a run the live Collection lists in `xue:runs`, which
+  `upload-r2-pointer` writes from the Collection on R2 before the pointer goes
+  up ([`docs/stac.md`](../stac.md)).
 - Nothing is overwritten under an unchanged `?v=` (see
   [`publishing.md`](publishing.md)).

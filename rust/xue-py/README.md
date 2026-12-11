@@ -1,6 +1,6 @@
 # xuepy
 
-Xue (雪) weather bundles for Python: an experimental native encoder and the
+Xue (雪) weather bundles for Python: the native encoder and the
 reader for legacy `.xue` files — the [Xue](https://github.com/ringsaturn/xue)
 Rust crate through PyO3.
 
@@ -9,7 +9,9 @@ The service publishes every run as Zarr v3 stores, specified in
 with the metadata and codebooks of
 [`docs/bundle.md`](https://github.com/ringsaturn/xue/blob/main/docs/bundle.md).
 Reading a store needs no part of this package: `xarray.open_zarr` returns
-physical values through the stores' CF attributes. This wheel writes those
+physical values through the stores' CF attributes for every variable with a
+linear codebook; a `log1p` variable such as `prate` comes back as codes,
+converted by its `xue.variable.quantization`. This wheel writes those
 stores, and reads the single-file `.xue` container
 ([`docs/format.md`](https://github.com/ringsaturn/xue/blob/main/docs/format.md))
 that runs published before the stores carry.
@@ -27,9 +29,8 @@ distribution" than by a confusing build failure.
 
 ## Encoding
 
-Experimental, and held to the Python reference pipeline by byte-for-byte
-identical output on every source it supports — GFS, ECMWF, GFS surface flux,
-and the CMA radar mosaic.
+The encoder scheduled builds publish through, held to the Python reference
+pipeline by byte-for-byte identical output on every source it converts.
 
 ```python
 report = xue.convert_bin(["data/raw/gfs.2026082006"], "out/", model="gfs")
@@ -87,7 +88,7 @@ celsius = codebook["offset"] + plane * codebook["scale"]
 the time axis and the grid. Reconstruction is checked against the CRC-32 the
 encoder wrote, so a corrupt file raises rather than returning wrong numbers.
 
-## What is in the wheel
+## Wheel contents
 
 Its own minimal GDAL: the GRIB and netCDF drivers, the OpenJPEG codec the
 GRIB driver needs for JPEG 2000-packed records (GFS-Wave), and nothing else,

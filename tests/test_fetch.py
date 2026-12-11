@@ -13,27 +13,33 @@ from unittest.mock import Mock, patch
 from xuebuild import registry
 from xuebuild.errors import DownloadError
 from xuebuild.feeds import FEEDS, FrameFeed, fetcher
-from xuebuild.fetch import (
+from xuebuild.fetch.ecmwf import (
     ECMWF_OPEN_DATA_MODELS,
-    _download_ecmwf_payload,
     _ecmwf_products_index_text,
-    _request,
-    _run_is_complete,
+    download_ecmwf_payload,
     ecmwf_companion_object_url,
     ecmwf_object_part,
     ecmwf_object_url,
+)
+from xuebuild.fetch.noaa import (
+    object_url,
+    sflux_object_url,
+)
+from xuebuild.fetch.runs import (
+    _run_is_complete,
     fetch_frame,
-    fetch_range,
     fetch_run,
     floor_to_cycle,
-    get_ok,
     latest_observation_slot,
     model_object_url,
-    object_url,
     parse_run,
-    remote_exists,
     resolve_run,
-    sflux_object_url,
+)
+from xuebuild.http import (
+    fetch_range,
+    get_ok,
+    remote_exists,
+    request,
 )
 from xuebuild.idx import ByteRange
 from xuebuild.model import GfsRun
@@ -68,8 +74,8 @@ class FetchTests(unittest.TestCase):
 
             with (
                 patch("xuebuild.gdal.inspect_grib") as inspect_grib,
-                patch("xuebuild.fetch.fetch_text") as fetch_text,
-                patch("xuebuild.fetch.fetch_range") as fetch_range,
+                patch("xuebuild.http.fetch_text") as fetch_text,
+                patch("xuebuild.http.fetch_range") as fetch_range,
             ):
                 result = fetch_frame(run, 0, destination)
 
@@ -121,10 +127,10 @@ class FetchTests(unittest.TestCase):
         )
         response = object()
         with (
-            patch("xuebuild.fetch.ECMWF_REQUEST_INTERVAL", 0),
-            patch("xuebuild.fetch.time.sleep") as sleep,
+            patch("xuebuild.http.ECMWF_REQUEST_INTERVAL", 0),
+            patch("xuebuild.http.time.sleep") as sleep,
         ):
-            result = _request(
+            result = request(
                 "https://storage.googleapis.com/ecmwf-open-data/file",
                 attempts=2,
                 opener=Mock(side_effect=[unavailable, response]),
@@ -143,7 +149,7 @@ class FetchTests(unittest.TestCase):
         stalled = response(Mock(side_effect=TimeoutError("The read operation timed out")))
         whole = response(Mock(return_value=b"payload"))
         opener = Mock(side_effect=[stalled, whole])
-        with patch("xuebuild.fetch.time.sleep"):
+        with patch("xuebuild.http.time.sleep"):
             body = get_ok("https://storage.googleapis.com/global-forecast-system/file", opener=opener)
 
         self.assertEqual(body, b"payload")
@@ -157,7 +163,7 @@ class FetchTests(unittest.TestCase):
             opened.__exit__ = Mock(return_value=False)
             return opened
 
-        with patch("xuebuild.fetch.time.sleep"), self.assertRaises(DownloadError):
+        with patch("xuebuild.http.time.sleep"), self.assertRaises(DownloadError):
             get_ok("https://example.test/file", attempts=3, opener=Mock(side_effect=stalled))
 
     def test_remote_exists_only_treats_404_as_missing(self) -> None:
@@ -167,9 +173,9 @@ class FetchTests(unittest.TestCase):
             error.__cause__ = http_error
             return error
 
-        with patch("xuebuild.fetch._request", side_effect=failure(404)):
+        with patch("xuebuild.http.request", side_effect=failure(404)):
             self.assertFalse(remote_exists("https://example.test/missing"))
-        with patch("xuebuild.fetch._request", side_effect=failure(503)):
+        with patch("xuebuild.http.request", side_effect=failure(503)):
             with self.assertRaises(DownloadError):
                 remote_exists("https://example.test/throttled")
 
@@ -190,11 +196,11 @@ class FetchTests(unittest.TestCase):
 
         _ecmwf_products_index_text.cache_clear()
         with (
-            patch("xuebuild.fetch.fetch_text", side_effect=fetch_text),
-            patch("xuebuild.fetch.fetch_range", side_effect=fetch_range),
-            patch("xuebuild.fetch.ecmwf_field_byte_range", return_value=ByteRange(0, 0)),
+            patch("xuebuild.http.fetch_text", side_effect=fetch_text),
+            patch("xuebuild.http.fetch_range", side_effect=fetch_range),
+            patch("xuebuild.fetch.ecmwf.ecmwf_field_byte_range", return_value=ByteRange(0, 0)),
         ):
-            payload = _download_ecmwf_payload(run, 3, source_spec("ecmwf"))
+            payload = download_ecmwf_payload(run, 3, source_spec("ecmwf"))
         _ecmwf_products_index_text.cache_clear()
 
         # Every input but the analysis-only orography and the probabilities
@@ -325,11 +331,11 @@ class FetchTests(unittest.TestCase):
             return url.rsplit("-", 1)[1].removesuffix(".grib2").encode() + b","
 
         with (
-            patch("xuebuild.fetch.fetch_text", side_effect=fetch_text),
-            patch("xuebuild.fetch.fetch_range", side_effect=fetch_range),
-            patch("xuebuild.fetch.ecmwf_field_byte_range", side_effect=locate),
+            patch("xuebuild.http.fetch_text", side_effect=fetch_text),
+            patch("xuebuild.http.fetch_range", side_effect=fetch_range),
+            patch("xuebuild.fetch.ecmwf.ecmwf_field_byte_range", side_effect=locate),
         ):
-            payload = _download_ecmwf_payload(run, 3, spec)
+            payload = download_ecmwf_payload(run, 3, spec)
 
         wanted = [variable_id for variable_id in spec.input_variable_ids if not variable_spec(variable_id).static]
         expected_parts = [
@@ -374,9 +380,9 @@ class FetchTests(unittest.TestCase):
             return destination / f"ecmwf.{run.id}.f{hour:03d}.grib2"
 
         with (
-            patch("xuebuild.fetch.fetch_frame", side_effect=fetch),
-            patch("xuebuild.fetch.random.uniform", return_value=60),
-            patch("xuebuild.fetch.time.sleep") as sleep,
+            patch("xuebuild.fetch.runs.fetch_frame", side_effect=fetch),
+            patch("xuebuild.fetch.runs.random.uniform", return_value=60),
+            patch("xuebuild.fetch.runs.time.sleep") as sleep,
         ):
             paths = fetch_run(run, 3, Path("raw"), model="ecmwf")
 

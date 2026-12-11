@@ -51,14 +51,14 @@ from xuebuild import grib2
 from xuebuild.binconvert import _variable_offsets
 from xuebuild.discover import analysis_optional_ids, published_bundle_ids, store_dimensions
 from xuebuild.errors import ConversionError, DownloadError
-from xuebuild.fetch import (
-    ECMWF_BASE_URLS,
-    _frame_variable_ids,
-    _run_is_complete,
+from xuebuild.fetch.ecmwf import (
     ecmwf_companion_object_url,
     ecmwf_object_url,
 )
+from xuebuild.fetch.runs import _run_is_complete
+from xuebuild.fetch.shared import frame_variable_ids
 from xuebuild.gdal import raster_expression
+from xuebuild.http import ECMWF_BASE_URLS
 from xuebuild.idx import ecmwf_ensemble_selector, ecmwf_field_byte_range
 from xuebuild.model import GfsRun
 from xuebuild.quantize import PROFILES
@@ -368,15 +368,19 @@ class ConversionTests(unittest.TestCase):
 
 
 class EnsembleProductsTests(unittest.TestCase):
-    """The ``ep`` family: one object per cycle, records picked by statistic
+    """The ``ep`` family: two objects per cycle, records picked by statistic
     and step, the probabilities on a twelve-hourly axis of their own."""
 
     RUN = GfsRun(datetime(2026, 11, 26, 12, tzinfo=UTC))
 
-    def test_one_object_serves_every_step(self) -> None:
-        expected = "https://storage.googleapis.com/ecmwf-open-data/20261126/12z/ifs/0p25/enfo/20261126120000-240h-enfo-ep.grib2"
-        for hour in (0, 3, 150, 240):
-            self.assertEqual(ecmwf_companion_object_url(self.RUN, hour, "ep"), expected)
+    def test_an_object_serves_every_step_of_its_range(self) -> None:
+        expected = (
+            "https://storage.googleapis.com/ecmwf-open-data/20261126/12z/ifs/0p25/enfo/20261126120000-{}h-enfo-ep.grib2"
+        )
+        for hour, horizon in ((0, 240), (3, 240), (150, 240), (240, 240), (246, 360), (252, 360), (360, 360)):
+            self.assertEqual(ecmwf_companion_object_url(self.RUN, hour, "ep"), expected.format(horizon))
+        with self.assertRaisesRegex(DownloadError, "f366"):
+            ecmwf_companion_object_url(self.RUN, 366, "ep")
         self.assertEqual(ECMWF.companion_of("apcp24gt10").id, "ep")
         self.assertEqual(ECMWF.companion_of("tmp850sd").id, "ep")
 
@@ -388,10 +392,14 @@ class EnsembleProductsTests(unittest.TestCase):
             return "/enfo/" not in url
 
         self.assertFalse(_run_is_complete(self.RUN, 240, "ecmwf", exists))
-        # One probe of the cycle's one products object per mirror tried.
+        # One probe per mirror tried: both ends are in the first object.
         products = [url for url in probed if "-enfo-ep.grib2" in url]
         self.assertTrue(products)
         self.assertEqual(len(products), len(set(products)))
+        # The whole axis needs the second object too.
+        late = "-360h-enfo-ep.grib2"
+        self.assertFalse(_run_is_complete(self.RUN, 360, "ecmwf", lambda url: not url.endswith(late)))
+        self.assertTrue(_run_is_complete(self.RUN, 360, "ecmwf", lambda url: True))
 
     def test_records_are_picked_by_statistic_and_step(self) -> None:
         self.assertEqual(ecmwf_ensemble_selector(variable_spec("prmslsd"), 48), ("es", "48"))
@@ -450,11 +458,11 @@ class EnsembleProductsTests(unittest.TestCase):
         hours = [
             hour
             for hour in (0, 3, 21, 24, 27, 36, 48, 144, 150, 156, 162, 234, 240)
-            if "apcp24gt10" in _frame_variable_ids(ECMWF, hour)
+            if "apcp24gt10" in frame_variable_ids(ECMWF, hour)
         ]
         self.assertEqual(hours, [24, 36, 48, 144, 156, 240])
         for hour in (0, 3, 150, 240):
-            self.assertIn("tmp850sd", _frame_variable_ids(ECMWF, hour))
+            self.assertIn("tmp850sd", frame_variable_ids(ECMWF, hour))
 
     def test_the_probabilities_take_an_axis_of_their_own(self) -> None:
         self.assertEqual(store_dimensions(ECMWF, "apcp24gt10")[0], "time_apcp24gt10")

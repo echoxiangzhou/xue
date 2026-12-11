@@ -34,7 +34,7 @@ A change to the registry tables alone (`xuebuild/variables.py`,
 an encoder change and takes none of this: it is a commit to `main` with
 the regenerated `rust/xue/registry.json` (`xue registry --output
 rust/xue/registry.json`), and the next build hands the new document to the wheel
-already installed (see "Why the floor tracks the current release").
+already installed (see "The version floor").
 
 1. **Branch**: `git checkout -b release/0.N main`. Commit the encoder
    change there, or merge it in. `test.yml` runs on `release/**`, and its
@@ -42,9 +42,9 @@ already installed (see "Why the floor tracks the current release").
    installing PyPI's, so native parity is checked against the code being
    released. Byte parity needs both encoders on one libzstd: the job pins
    the interpreter to a CPython patch whose `compression.zstd` carries the
-   `zstd-sys` version in `rust/Cargo.lock`, and on a release branch
-   (`XUE_REQUIRE_PARITY`) a parity test that finds two versions fails
-   rather than skips. Moving either libzstd means moving the other.
+   `zstd-sys` version in `rust/Cargo.lock`, and in CI
+   (`XUE_REQUIRE_PARITY`, set on every branch) a parity test that finds two
+   versions fails rather than skips. Moving either libzstd means moving the other.
 2. **Release commit** on the branch, `chore: release 0.N.0`: bump `version`
    in `rust/xue/Cargo.toml` and `rust/xue-py/Cargo.toml`, and refresh
    `rust/Cargo.lock`. Nothing else goes in this commit.
@@ -85,7 +85,7 @@ A manual dispatch of either workflow is a rehearsal: `cargo publish
 Gate each step on its exit code. Do not chain a commit or push behind a
 pipe such as `uv lock | tail`, which hides a failure.
 
-## Why the floor tracks the current release
+## The version floor
 
 The wheel carries no table of variables, bundles or sources. It reads the
 registry document this tree hands it on every call
@@ -105,7 +105,7 @@ on. A table change — a new source, a new bundle, a new level, a changed
 codebook or input list — moves no rule and no schema: it is a commit to
 `main` with the regenerated snapshots, and no release follows.
 
-## Why the release lives on a branch
+## Release branches
 
 If an encoder change (a new rule, derivation, codebook type or ingest path,
 or a schema bump) merged to `main` before its wheel shipped, `main` would
@@ -122,7 +122,7 @@ MRMS) resolve the encoder at job time with `native.knows_source`, which
 hands the wheel the document and reads its answer, and fall back to the
 reference pipeline with a warning.
 
-## Where xuebuild gets the wheel
+## The wheel source for xuebuild
 
 `xuepy` comes from PyPI like every other dependency, and `uv.lock` holds
 its `files.pythonhosted.org` URLs and hashes. The wheels attached to the
@@ -135,7 +135,7 @@ The Pages shell ([`deploy-pages.yml`](../../.github/workflows/deploy-pages.yml))
 deploys automatically on every push to `main` that touches `web/`,
 `rust/`, the build configuration or the documents `llms-full.txt` is built
 from. A new shell accepts old data, but an old cached shell rejects new
-data, so the shell must be live **before** the bucket carries a widened
+data, so the shell must be live before the bucket carries a widened
 manifest schema, a container or bundle metadata version bump, or a new
 source id (the rule, in
 [`delivery-and-deploy.md`](../../.claude/rules/delivery-and-deploy.md)).

@@ -2,7 +2,9 @@
 // (stations/, aq/), fire detections (fire/) and warning areas (alerts/).
 // Those directories hold the layers, cards and fetches; this is the
 // controller that loads, draws and follows the playhead.
+
 import type { Map as MaplibreMap, Popup } from "maplibre-gl";
+import { geoGrid } from "../data/gridmap";
 import {
   axisUnitSeconds,
   type BundleVariable,
@@ -16,7 +18,6 @@ import type { CaseMarkerLayers } from "../features/case/casemarkers";
 import { fetchCaseManifest, fetchCatalog } from "../features/case/showcase-catalog";
 import type { LongitudeBand } from "../features/mosaic/mosaic";
 import type { WindParticleLayer } from "../features/particles/particles";
-import { geoGrid } from "../features/probe/probe";
 import type { ProbePanel } from "../features/probe/probepanel";
 import { onMapPrefsChange } from "../map/mapprefs";
 import { buildAlertsCard } from "../products/alerts/card";
@@ -56,10 +57,12 @@ import { renderTcPanel } from "../products/tc/panel";
 import type { TcIndexEntry, TcStorm } from "../products/tc/schema";
 import { fetchTcIndex, fetchTcStorm, type LoadedTcIndex, resolveTcStormId, stormBounds } from "../products/tc/tracks";
 import { decodeValue } from "../render/palettes";
+import { firstSymbolLayerId } from "../render/projection";
 import type { TileRect } from "../render/tiles";
 import { dataBaseUrl } from "../site/site";
 import { cardPopup } from "../ui/cardpopup";
 import { t } from "../ui/i18n/i18n";
+import type { RunEnd, RunLifetime, Scope } from "../ui/scope";
 import type { createSheet } from "../ui/sheet";
 import { displayZone, formatCompactStamp } from "../ui/timezone";
 import { onUnitsChange } from "../ui/units";
@@ -67,12 +70,6 @@ import type { PageState } from "./pagestate";
 import type { VariableSession } from "./session";
 import type { StationsUrlState } from "./urlstate";
 import type { ViewState } from "./viewstate";
-
-/** Mark layers go under the basemap's first symbol layer, so the place
- * labels stay readable over them. */
-export function firstSymbolLayerId(map: MaplibreMap): string | undefined {
-  return (map.getStyle().layers ?? []).find((entry) => entry.type === "symbol")?.id;
-}
 
 /** A case's borrowed wind run, opened like a mosaic member that never
  * takes a slot of its own. */
@@ -99,7 +96,6 @@ export interface MarksDeps {
       | "activeFrameIndex"
       | "activeSession"
       | "generation"
-      | "initializeSequence"
       | "layersAdded"
       | "manifest"
       | "mapStyleReady"
@@ -109,6 +105,9 @@ export interface MarksDeps {
       | "requestedFrameIndex"
     >
   >;
+  /** The run lifetime (`scope.ts`): the case's wind is taken up only into
+   * the run it was asked for. */
+  readonly runs: Pick<RunLifetime, "current">;
   readonly map: MaplibreMap;
   readonly particlesToggle: HTMLButtonElement;
   readonly levelRow: HTMLElement;
@@ -144,7 +143,7 @@ export interface MarksDeps {
   readonly syncUrl: () => void;
   readonly loadVariable: (
     variableId: "wind10m",
-    sequence: number,
+    run: Scope<RunEnd>,
     role: "overlay",
     member: BorrowedRun | null,
   ) => Promise<VariableSession>;
@@ -722,15 +721,14 @@ export function createMarks(deps: MarksDeps) {
     const own = hasBundle(run, "wind10m");
     const lender = own ? undefined : showcaseCase.wind?.case;
     if (!own && lender === undefined) return;
-    const sequence = deps.page.initializeSequence;
+    const scope = deps.runs.current();
     void (async () => {
       let member: BorrowedRun | null = null;
       if (lender !== undefined) {
         const catalog = await fetchCatalog(dataBaseUrl());
         const other = catalog.cases.find((item) => item.id === lender);
         if (!other) throw new Error(`case ${lender} is not in the catalog`);
-        const loaded = await fetchCaseManifest(dataBaseUrl(), other);
-        if (sequence !== deps.page.initializeSequence) return;
+        const loaded = await scope.guard(fetchCaseManifest(dataBaseUrl(), other));
         member = {
           id: other.modelId,
           manifest: loaded.manifest,
@@ -742,8 +740,7 @@ export function createMarks(deps: MarksDeps) {
           wanted: null,
         };
       }
-      const session = await loadVariable("wind10m", sequence, "overlay", member);
-      if (sequence !== deps.page.initializeSequence) return;
+      const session = await scope.guard(loadVariable("wind10m", scope, "overlay", member));
       fireWind.session = session;
       fireWind.borrowed = member !== null;
       if (member) {
@@ -757,7 +754,7 @@ export function createMarks(deps: MarksDeps) {
       }
       syncFireWindArrow();
     })().catch((error: unknown) => {
-      if (sequence !== deps.page.initializeSequence) return;
+      if (!scope.live) return;
       if (error instanceof DOMException && error.name === "AbortError") return;
       console.warn("fire: case wind unavailable:", error instanceof Error ? error.message : error);
     });

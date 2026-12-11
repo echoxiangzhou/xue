@@ -1,0 +1,119 @@
+.source-bar {
+  position: fixed;
+  z-index: 3;
+  display: flex;
+  width: max-content;
+  max-width: 560px;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: var(--hair) solid var(--line);
+  border-radius: var(--r-xl);
+  background: var(--surface);
+  box-shadow: var(--lift-small);
+  transform: translateY(-50%);
+  backdrop-filter: blur(18px);
+}
+
+.source-bar[hidden] {
+  display: none;
+}
+
+.source-bar-label {
+  flex: none;
+  padding: 6px 12px;
+  border-radius: var(--r-l);
+  background: var(--row-hover);
+  color: var(--text);
+  font-size: var(--fs-2);
+  white-space: nowrap;
+}
+
+.source-bar-track {
+  --fade-start: 0px;
+  --fade-end: 0px;
+  display: flex;
+  min-width: 0;
+  gap: 2px;
+  overflow-x: auto;
+  cursor: grab;
+  scrollbar-width: none;
+  user-select: none;
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent 100%
+  );
+}
+
+.source-bar-track::-webkit-scrollbar {
+  display: none;
+}
+
+.source-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: baseline;
+  gap: 4px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: var(--r-l);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-2);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.source-pill small {
+  font-size: var(--fs-1);
+  opacity: 0.72;
+}
+
+.source-pill:hover {
+  background: var(--row-hover);
+}
+
+.source-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.source-pill[aria-current="true"] {
+  background: #c98f2a;
+  color: #fff;
+  cursor: default;
+}
+
+.source-bar-close {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--r-l);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.source-bar-close:hover {
+  background: var(--row-hover);
+}
+
+.source-bar-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.variable-rail #source-toggle[aria-expanded="true"] {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--bg);
+}

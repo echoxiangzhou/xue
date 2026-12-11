@@ -10,75 +10,37 @@ by `xue sounding-build` (`xuebuild/sounding/`) from the TEMP bulletins the
 world's weather services exchange, and taken live by the same pointer →
 immutable directory contract the runs and the tropical cyclone product
 use. This document is the normative description of that product, schema
-v1. The design it implements is in the project's private notes; what is
-here is the contract a reader can hold the publisher to.
+v1: the contract a reader can hold the publisher to.
 
 ## 1. Delivery
 
-Everything is a static file under the data root, the same root as the run
-pointers (`latest.json`, `latest-<model>.json`), `latest-tc.json` and
-`showcase.json`.
+The product is delivered by the
+[point product contract](README.md#point-product-delivery). Its pointer is
+`latest-sounding.json`:
 
-- `latest-sounding.json` is the one mutable object. Fetch it with caching
-  disabled. It names the newest issue directory and the index inside it:
+```json
+{"schemaVersion": 1, "product": "sounding", "issued": "2026-09-14T02:00:00Z",
+ "path": "sounding/2026/09/14/sounding.2026091402/index.json", "byteLength": 6569, "crc32": "c07d6fe2"}
+```
 
-  ```json
-  {"schemaVersion": 1, "product": "sounding", "issued": "2026-09-14T02:00:00Z",
-   "path": "sounding/2026/09/14/sounding.2026091402/index.json", "byteLength": 6569, "crc32": "c07d6fe2"}
-  ```
+- An issue is an hour, filed in the day tree:
+  `sounding/<YYYY>/<MM>/<DD>/sounding.<YYYYMMDDHH>/`. The hour is the UTC
+  hour the product was aggregated at, not any sounding's nominal time.
+- The directory holds the product's two files, `index.json` and
+  `soundings.jsonl`, beside `item.json`.
+- Directories are pruned after seven days.
 
-  `path` is relative to the pointer and always
-  `sounding/<YYYY>/<MM>/<DD>/sounding.<issued hour>/index.json`, the date
-  being the issued hour's. A pointer written before that layout names the
-  flat `sounding.<issued hour>/index.json`, and a reader accepts both.
-  `byteLength` and `crc32` (zlib
-  CRC32 of the file's bytes, eight lowercase hex digits) are the index's,
-  so it can be requested as `<path>?v=<crc32>` through an immutable cache.
-- `sounding/<YYYY>/<MM>/<DD>/sounding.<YYYYMMDDHH>/` is one immutable
-  directory per issue, filed under its UTC day so the archive can be kept
-  for years without any listing level growing past a few dozen prefixes.
-  The hour is the UTC hour the product was aggregated at, not any sounding's nominal time. It
-  holds the product's two files, `index.json` and `soundings.jsonl`, and
-  beside them `item.json`, the issue's STAC Item — a pure function of the
-  index, read by a catalog client and by nothing in the product
-  (`docs/stac.md` §"Point products"). Once the
-  pointer names it nothing in it changes; a manual rebuild of an hour
-  (`sounding-build --issue … --force`) writes the directory again, and
-  both files are addressed by their CRC, so a cache never serves one
-  hour's bytes under another's key. Directories are pruned after seven days
-  (`make prune-r2-sounding`).
-- `soundings.jsonl` is every station's soundings, one JSON object per
-  line, sorted by station id. `index.json` spans it: the `soundings`
-  descriptor gives the whole file's `byteLength` and `crc32`, and each
-  `stations[]` row gives the `offset` and `length` of that station's
-  object. So there are two ways to read the product and both are cheap:
+`soundings.jsonl` is every station's soundings, one JSON object per line,
+sorted by station id, and the product's one file read by range: the
+index's `soundings` descriptor gives the whole file's `byteLength` and
+`crc32`, and each `stations[]` row gives the `offset` and `length` of that
+station's object. One station is the way the viewer reads it; all of it,
+streamed line by line, the way an analyst does.
 
-  - **one station**, the way the viewer reads it — fetch
-    `soundings.jsonl?v=<crc32>` with
-    `Range: bytes=<offset>-<offset+length-1>`. The span excludes the
-    trailing newline, so what comes back parses as JSON on its own.
-  - **all of it**, the way an analyst reads it — fetch the one file and
-    stream it line by line. No directory traversal, no thousand small
-    objects.
-
-  One file per issue rather than one per station is deliberate: a bucket
-  full of small objects is slow and expensive to traverse for anyone doing
-  statistics over the archive, and it bills per object.
-
-The publisher builds every hour at a quarter past (`publish-sounding.yml`).
 A station with no new ascent this hour is carried forward from the
 previous issue's `soundings.jsonl`, so its content is unchanged even
-though the file around it is rewritten. A source that is late or
-unreachable is recorded (see `sources`) and the hour publishes without it.
-The pointer is withheld only when no source contributed *and* there was nothing to
-carry forward, in which case the previous hour stays live. An hour the
-pointer already names is finished: a run that resolves to it builds
-nothing, and the workflow's `force` input is the manual rebuild.
-
-Deployment is one-sided: the product is new files under a new pointer, so
-a shell that does not know it never asks for it. A `schemaVersion` bump
-follows the runs' rule (ship the shell first); an added optional field
-does not bump the version.
+though the file around it is rewritten. The pointer is withheld only when
+no source contributed *and* there was nothing to carry forward.
 
 ## 2. Units and fixed point
 
@@ -114,7 +76,7 @@ folded into one, the first keeping its values, taking what it is missing
 from the second, and the two `sig` words or-ed together.
 
 `sig` is BUFR flag table 0 08 042, an 18-bit field numbered left to right,
-so bit 1 is `1 << 17`. The bits a reader is likely to want:
+so bit 1 is `1 << 17`. The bits a reader is likely to need:
 
 | bit | value | meaning |
 |---|---|---|
@@ -143,7 +105,7 @@ at one pressure folded, a level is published when:
   and its `sig` stays `-32768`: it is not a level the station reported
   as standard; or
 - it is the lowest or the highest level of the ascent; or
-- its pressure is at least **3 %** below the last published level's
+- its pressure is at least 3 % below the last published level's
   pressure — `p_last_published / p >= 1.03`, walking upward, the last
   published level being whichever was kept, flagged or not.
 
@@ -182,6 +144,17 @@ what `soundings.jsonl` is sorted by and what the index's rows key on.
   ship, a mobile station, a WIGOS local identifier that is not
   URL-safe — is dropped and counted in its source's `dropped`.
 
+The stations this document names, with the `id`, `name` and position of
+the published index of 2026-12-09 07Z (`stations[]`):
+
+```map {caption="Radiosonde stations named in this document" height="320px"}
+- {name: "Trappes", lat: 48.77433, lng: 2.00983, text: "0-20000-0-07145", link: "https://xue.ringsaturn.me/gfs?stations=snd#map=8/48.77433/2.00983"}
+- {name: "Wu Lu Mu Qi", lat: 43.78, lng: 87.62, text: "0-20001-0-51463", link: "https://xue.ringsaturn.me/gfs?stations=snd#map=8/43.78/87.62"}
+- {name: "Wakkanai", lat: 45.415, lng: 141.679, text: "0-20000-0-47401", link: "https://xue.ringsaturn.me/gfs?stations=snd#map=8/45.415/141.679"}
+- {name: "Kushiro", lat: 42.9531, lng: 144.438, text: "0-20000-0-47418", link: "https://xue.ringsaturn.me/gfs?stations=snd#map=8/42.9531/144.438"}
+- {name: "Rapa", lat: -27.6183, lng: -144.335, text: "0-20000-0-91958", link: "https://xue.ringsaturn.me/gfs?stations=snd#map=8/-27.6183/-144.335"}
+```
+
 **Names.** TEMP bulletins name no station (no subset of any source
 carries `stationOrSiteName`), so `name` comes from
 `xuebuild/sounding/stations.json`: WMO number → name, built from NOAA
@@ -212,7 +185,7 @@ launch time is the subset's own clock (`timeSignificance` 18) and is
 published as `launched` when it lies between 90 minutes before the nominal
 hour and an hour after it — the window that covers both the Chinese
 stations releasing at 23:15 for 00Z and the Japanese ones at 00:16.
-Anything outside is a clock the product does not trust, and `launched` is
+Anything outside is treated as an unreliable clock, and `launched` is
 `null`.
 
 **Descents.** A message whose template is Table D 3 09 056, the
@@ -232,10 +205,10 @@ sounding and is counted in `dropped`.
 **Deduplication.** The same station-hour arrives more than once: the
 sources carry overlapping sets, a station may be filed in more than one
 bulletin, and corrections (`CCA`, `RRA`…) repeat a bulletin outright. One
-sounding survives per (station, nominal time): **the one with the most
-temperatures**, then **the most levels**, and on a tie **the one that
-arrived last**, which is the correction. The sounding a previous issue
-published for the hour competes on the same terms.
+sounding is kept per (station, nominal time): the one with the most
+temperatures, then the most levels, and on a tie the one that
+arrived last, which is the correction. The sounding a previous issue
+published for the hour is compared on the same terms.
 
 **Parts.** Many centres send an ascent as the parts of a TEMP, or as its
 two halves: A the standard levels and their heights up to 100 hPa (or the
@@ -247,7 +220,7 @@ each pair the one that reports a height on a level other than the surface
 is A or C.
 
 The parts of one station and nominal time, whatever source they came by,
-are merged, and the merged ascent competes with the others; it wins only
+are merged, and the merged ascent is compared with the others; it is kept only
 with more temperatures or, at as many, more levels. Of each part the
 best by the rule above counts. B is left out when A reports a height off
 the standard surfaces, since A is then the full ascent to 100 hPa. A part
@@ -325,7 +298,7 @@ This section says what the fields mean and the rules across them.
   the nominal times the station's line carries, newest first, at most four.
 - `headline` summarises the newest sounding for a marker layer that has
   not fetched the soundings file: `t500` and `td500` are the 500 hPa
-  temperature and dew point **in °C** to a tenth (`null` when that level is
+  temperature and dew point in °C to a tenth (`null` when that level is
   absent), `freezingLevel` and `pw` repeat the derived values (§7), and
   `levels` is that sounding's `n`.
 - `sources[]` is the build's account of its sources (§6).
@@ -366,8 +339,8 @@ station would cost more than the stations do.
 `soundings` is in strictly decreasing `time`, newest first, and holds at
 most four nominal times — two days of the twice-daily cycle. Each hour's
 build merges what arrived into what the previous issue published for the
-station, under the same rule §3 gives: for one nominal time, the most
-levels wins, then the latest arrival. A station with nothing new this hour
+station, under the same rule §3 gives: for one nominal time, the ascent with the most
+levels is kept, then the latest arrival. A station with nothing new this hour
 is carried forward from the previous issue's file, its line re-encoded
 unchanged; the file around it is rewritten every hour, which at this size
 costs nothing worth saving. A part C or D an earlier issue published alone
@@ -389,7 +362,7 @@ newest ascent held a median of 504 reported levels and a maximum of 7 553,
 of which the thinning rule (§2) publishes a median of 169 and a maximum of
 383 — 9.7 % of the samples. The median station line is 23 KB and the
 largest 46 KB; the issue is 10.6 MB behind a 160 KB index, in two objects.
-A client that wants a marker layer reads the index alone; opening one
+A client that draws a marker layer reads the index alone; opening one
 station costs one range request of its `length`.
 
 ## 6. `sources[]`
@@ -414,7 +387,7 @@ decoded, `nil` how many were plain-text NIL bulletins, `descents` how
 many were descent profiles (§3) and left out, `unreadable` how
 many did not decode, `subsets` how many station subsets they held,
 `dropped` how many of those carried no usable station identity and
-`soundings` how many soundings the source contributed. The list lives in the index alone: a station's line does not
+`soundings` how many soundings the source contributed. The list is in the index alone: a station's line does not
 repeat it, so it always describes the issue the reader is holding, even
 for a station whose soundings were carried forward from an earlier one.
 
@@ -542,7 +515,7 @@ two levels at 1000 and 900 hPa with a 10 °C dew point give `e` =
 
 **`lapse850_500`** (K/km, positive when the temperature falls with
 height). `(t850 − t500) / ((z500 − z850) / 1000)`, where the 850 and
-500 hPa levels are levels the sounding actually reports, within one
+500 hPa levels are levels the sounding reports, within one
 hectopascal of their nominal pressure, each carrying a temperature and a
 height. The product never interpolates a standard level that was not
 reported, so `null` here means the ascent did not report one of them — a

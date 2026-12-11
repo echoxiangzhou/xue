@@ -24,7 +24,7 @@ export interface PageState {
   /** Playback pacing (the ladder and the per-frame dwell live in
    * playback.ts). The rate is user-adjustable from the transport's speed
    * button because a dataset's loop length varies by two orders of
-   * magnitude: a 240-hour run is 161 frames, a showcase case can be a
+   * magnitude: a GFS run is 209 frames, a showcase case can be a
    * couple of dozen. */
   playbackFps: PlaybackFps;
   /** The basemap style the map currently carries, as built — what
@@ -65,6 +65,11 @@ export interface PageState {
    * the ordinary viewer. This is the case to open: the link's, then
    * whichever an embedding page switched to in place (`embedOpenCase`). */
   requestedCaseId: string | null;
+  /** The cycle the live view is pinned to (`?run=`, the run picker), or
+   * null for the live run. Only a forecast's run is pinned; a pinned run
+   * stays on screen when a newer one goes live, until the bucket stops
+   * keeping it (`runpicker.ts`). Never set while a case is open. */
+  requestedRun: string | null;
   activeCase: ShowcaseCase | null;
   /** The parts of the event the open case is one part of, when it is. */
   activeCaseParts: ShowcasePart[] | null;
@@ -84,9 +89,6 @@ export interface PageState {
    * months, and which month an instant falls in is a question about a
    * zone. */
   timeline: TimelinePlan;
-  /** Bumped by each `initialize`; work that began under an older one
-   * drops its result. */
-  initializeSequence: number;
   /** Bumped whenever the frames asked for go stale; a decode answered
    * under an older one is dropped. */
   generation: number;

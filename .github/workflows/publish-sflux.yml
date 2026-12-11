@@ -1,7 +1,7 @@
 name: publish sflux
 
 # GFS surface flux on the native ~13 km Gaussian grid (3072 × 1536), hourly
-# to F120 and 3-hourly to F240, with the extra dswrf layer. Same cycles as
+# to F120 and 3-hourly to F384, with the extra dswrf layer. Same cycles as
 # GFS 0.25°, but roughly 4.5× the points per frame, so each bundle builds
 # slower. Split one bundle per job, a build fits a hosted runner's disk
 # without sweeping the preinstalled toolchains first. The pipeline lives in
@@ -28,9 +28,9 @@ on:
         options: [balanced, quality, compact]
         default: balanced
       keep:
-        description: "Published runs to keep on R2 (1 = live run only)"
+        description: "Published runs to keep on R2 (2 = the live run and the one before it)"
         type: string
-        default: "1"
+        default: "2"
       force:
         description: "Rebuild even when R2 already serves this run"
         type: boolean
@@ -58,7 +58,7 @@ jobs:
       model: sflux
       run: ${{ inputs.run || 'latest' }}
       profile: ${{ inputs.profile || 'balanced' }}
-      keep: ${{ inputs.keep || '1' }}
+      keep: ${{ inputs.keep || '2' }}
       force: ${{ inputs.force || false }}
       dry_run: ${{ inputs.dry_run || false }}
     secrets: inherit

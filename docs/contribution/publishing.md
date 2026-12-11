@@ -1,6 +1,6 @@
 # Publishing
 
-The live site is a static shell on Cloudflare Pages; the data lives on a
+The live site is a static shell on Cloudflare Pages; the data is on a
 public R2 bucket served at `dataset.ringsaturn.me/xue/` (bundles exceed the
 Pages 25 MB per-file limit). The bucket is managed over R2's S3 API with
 the AWS CLI.
@@ -14,9 +14,11 @@ Class A operation instead of one per part.
 
 Rules that hold everywhere:
 
-- The pointer goes last, and nothing is overwritten under an unchanged
-  `?v=` (which is why rolling windows build each round into its own
-  directory): [`delivery-and-deploy.md`](../../.claude/rules/delivery-and-deploy.md#the-data-contract).
+- The pointer and the live Item go last, together, and nothing is
+  overwritten under an unchanged `?v=` (which is why rolling windows build
+  each round into its own directory):
+  [`delivery-and-deploy.md`](../../.claude/rules/delivery-and-deploy.md#the-data-contract),
+  [below](#the-pointer-and-the-live-item).
 - The Pages shell deploys before widened or new-source data
   ([releasing](releasing.md#deploy-order)).
 
@@ -28,7 +30,8 @@ make prune-r2  MODEL=gfs                  # delete the runs it superseded
 ```
 
 `prune-r2` considers only `<model>.<run>/` directories, so showcase cases
-are never removed. Between the assets and the pointer, `upload-r2` runs
+are never removed, and never deletes the run the pointer or the live Item
+names ([below](#the-pointer-and-the-live-item)). Between the assets and the pointer, `upload-r2` runs
 `make warm-r2` (`scripts/warm_edge_cache.sh`): one GET of every artifact
 through the public hostname with the site's `Origin`, so the edge and the
 tiered cache hold the run before its first viewer (a cold fill from R2 is
@@ -89,12 +92,94 @@ A live run published before shared stores names none, so `live-stores`
 stays empty and the top-up's bundles start the run's shared store beside
 the live one-bundle stores.
 
+### The pointer and the live Item
+
+A source has two mutable documents: the pointer and the live STAC Item
+(`<source>/item.json`, [`docs/stac.md`](../stac.md)). The shell opens a run
+from the Item first and reads the pointer only where the Item cannot be
+read, so an Item naming a pruned run sends viewers to deleted objects with
+no fallback. Every publish writes both from the same manifest
+(`write_run_documents`) and uploads them back to back, the pointer then the
+Item and the Collection (`upload-r2-pointer`). The targets hold them to one
+run, read through `xue live-item` (`xuebuild/liveitem.py`), which prints
+the run, manifest path and CRC-32 an Item's `manifest` asset names (`xue:run`
+is checked where the Item has it, not required: a feed that stopped before
+the field existed keeps an Item without it) and how it stands to a pointer:
+`agree`, `behind`, `ahead` or `none`.
+
+- **Before an upload.** `check-pointer` (inside `upload-r2` and
+  `upload-r2-manifest`) and `upload-r2-pointer` itself run `check-live-item`:
+  the local `<source>/item.json` and `collection.json` must exist and the Item
+  must name the local pointer's run, manifest path and CRC-32. A pointer is
+  never uploaded alone. To roll a forecast source back by hand:
+  1. Check that the older run is still in the bucket. A forecast source
+     keeps two runs (`KEEP=2`): the `prune` job deletes the third newest
+     about six minutes after a newer run goes live, and past that the only
+     way back is to publish the older run again through the workflow (a
+     dispatch with that run). `upload-r2-pointer` uploads the local pointer,
+     Item and Collection (it reads only the bucket's Collection, for its run
+     list), so following these steps after the prune points them at deleted
+     objects. A read-only listing settles it
+     (empty, or no `manifest.json`, means pruned):
+     `aws s3 ls --endpoint-url "https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com" s3://dataset/xue/<m>.<r>/ --recursive --summarize | tail -3`.
+  2. Fetch the older run's pointer and manifest. No command writes a pointer
+     for a manifest already on disk (only a build, `assemble-run` and
+     `build-columns` write one); the `publish-report-<model>` artifact of the
+     publish that took that run live (kept 14 days) holds `latest*.json`,
+     the manifest, the run's Item and the Collection. Take the artifact of the run's last publish
+     (a top-up's, if it had one) and put the pointer at
+     `web/public/data/latest*.json`. Copy the manifest from the bucket, not
+     the artifact, to `web/public/data/<m>.<r>/manifest.json`: a column
+     attach (`publish-columns`) rewrites it after the publish and keeps no
+     artifact. If its CRC-32 differs from the pointer's `manifestCrc32`, set
+     that field to the manifest's CRC-32, as the attach's own flip does.
+  3. Rewrite the live Item and the Collection from that manifest
+     (`xue stac --model <m> --run <r>`) and upload them with the pointer:
+     `make upload-r2-pointer MODEL=<m> RUN=<r> KEEP=2`. The upload puts the
+     runs the bucket's Collection lists behind this one into `xue:runs`
+     (`xue collection-runs`), cut to `KEEP`.
+
+  `upload-r2-stac-collection` fails on a missing Collection or live Item (the showcase has no live Item;
+  `upload-r2-showcase` holds its own set). A point product's upload checks
+  for its live Item and Collection before its pointer the same way.
+- **Before a publish writes.** `check-live-run` reads R2's live Item beside
+  the pointer. `agree` and `none` (no Item, or one with no `manifest` asset)
+  pass; `behind` (an earlier run or round, or the pointer's manifest under an
+  older CRC-32: a flip that stopped between the two) passes with a
+  `::notice::`, since this publish rewrites the Item and refusing would wedge every later
+  publish; `ahead` (the pointer was moved back, by a rollback, without its
+  Item) passes with a `::warning::` for the same reason: every publish that
+  passes the check rewrites both documents, so refusing would block the
+  rerun of the rollback and every scheduled publish after it, the only
+  writes that repair the state. An Item that cannot be read fails the job,
+  as a pointer does.
+- **Prunes.** `prune-r2` keeps the run the pointer names, the run the live
+  Item names and every run the live Collection lists in `xue:runs`, beyond
+  `KEEP`; `prune-r2-rounds` keeps the round the pointer and the Item name. An
+  Item or a Collection that cannot be read stops the prune.
+- **The Collection's runs.** `upload-r2-pointer` reads the Collection on R2
+  before it writes anything and, for a run with an Item of its own, writes
+  the runs it lists into the local Collection behind the run going live, cut
+  to `KEEP` (`docs/stac.md`, §"The source Collection"). A Collection that
+  cannot be read (other than a 404) stops the upload before the pointer. The
+  finalize job passes the workflow's `keep`; a column attach publishes the
+  run that is already live, which leaves the list as it is.
+- **Attach.** `publish-columns` stops with a notice when the live Item names a
+  later run than the one it attaches to, and holds the Item, like the
+  pointer, to what it was at the start at each of its checks.
+
+`tests/test_r2_recipes.py` runs `check-live-run`, `live-item-run`,
+`prune-r2` and `prune-r2-rounds` through the Makefile against a stand-in
+`aws` that serves a scratch directory as the bucket, a case per state those
+four decide. The upload-side checks and `publish-columns` have no such
+cases.
+
 ### Column store
 
 The `columns` job of `publish.yml` cuts `<model>.<run>/columns.zarr`
 ([`zarr-profile.md`](../zarr-profile.md), "Column store") before the run goes
 live, so a run takes the store with it in one manifest and one pointer write:
-resolve, build, **columns**, finalize, prune. A source with a store therefore
+resolve, build, columns, finalize, prune. A source with a store therefore
 goes live when its store is ready, later by the cut; it goes live without the
 store if the cut fails or exceeds 30 minutes (the frontend then reads the
 maps' stores as before), and the next scheduled publish attaches it. The
@@ -108,7 +193,7 @@ attach path below is the exception.
   - R2 serves this very run and the publish found nothing to build (a skip):
     attach mode, when `xuebuild columns-missing` says the live manifest lacks
     the store, or the manifest names `columns` under a pointer that carries
-    another CRC-32 (an attach died between its two writes).
+    another CRC-32 (an attach stopped between its two writes).
 
   A top-up or a forced rebuild of the live run does neither: nothing is cut
   before the flip, so no cut ever changes what a live run's `?v=` names.
@@ -141,7 +226,7 @@ attach path below is the exception.
   Before anything, `make check-live-run` refuses (below) when R2 has moved on.
 - **Finalize** downloads that artifact by name pattern when resolve expected
   one (no match is the ordinary outcome of a failed or overrun cut and not an
-  error; a download that really fails still fails the job) and runs
+  error; a download that fails still fails the job) and runs
   `assemble-run --columns columns.json`. The descriptor is bound: its run must
   be this run and its group CRC-32s the ones just assembled, and its store must
   validate; then it becomes the manifest's `columns`. On any mismatch, or an
@@ -155,7 +240,8 @@ attach path below is the exception.
   job exits 1. Publishing an older run by hand, which is how a bad one is rolled
   back, passes, since resolve saw the newer pointer. A pointer that cannot be
   read is an error, an absent one (a first publish) is fine, and a dry run checks
-  nothing. Prune only runs after a successful finalize, so a refused one deletes
+  nothing. The live Item is read too
+  ([above](#the-pointer-and-the-live-item)). Prune only runs after a successful finalize, so a refused one deletes
   nothing.
 - **Attach mode** (resolve said skip: R2 serves this run without its store).
   `make publish-columns` cuts from R2's own objects (each map store's group
@@ -164,11 +250,11 @@ attach path below is the exception.
   the Item, the manifest's warm-up, the pointer last. The live pointer must
   still name this run, manifest path and manifest CRC-32 the job started from
   after the cut, after the store, before the manifest and again before the
-  pointer (the warm-ups take minutes). If `prune-r2` ran or a newer run went
+  pointer (the warm-ups take minutes), and the live Item likewise. If `prune-r2` ran or a newer run went
   live it prints a notice and exits 0, the pointer untouched: the store is
   unreferenced and goes with its run. A pointer that cannot be read is an
   error (exit 1), never taken for one that moved. Inner timeout 52 minutes.
-- **Finishing a flip.** An attach that died after the manifest went up leaves
+- **Finishing a flip.** An attach that stopped after the manifest went up leaves
   a manifest naming `columns` under a pointer with the CRC-32 of the manifest
   before. The next attach sees that the manifest without its `columns`,
   serialized as the writer does, has the pointer's CRC-32, and only re-uploads
@@ -197,7 +283,7 @@ attach path below is the exception.
   Finalize's and prune's `if` are written out (`!cancelled()` plus their own
   needs' results; a status-less `if` would keep an implicit success() over the
   whole chain and skip them whenever `columns` is skipped) so the columns job's
-  result, whatever it is, never decides whether a run goes live or is pruned.
+  result, whatever it is, never determines whether a run goes live or is pruned.
   `tests/test_metrics.py` guards both strings.
 - **Concurrency.** The job runs inside the caller's workflow run, so it holds
   the caller's concurrency group (`publish-<model>`) while it works, up to half
@@ -228,7 +314,10 @@ run (GFS some 5 GB), so ask before turning one on.
 `mrms`, `jma`, `cma`, `himawari`, `himawarijp`, `goeseast`, `goeswest`,
 `meteosat` and `aurora` each run one round of
 [`scripts/window_rounds.sh`](../../scripts/window_rounds.sh) per job
-(`ONCE=true`) on a five-minute cron (ten for the 10-minute imagers). A
+(`ONCE=true`) on a five-minute cron; the geostationary imagers
+(`himawari`, `himawarijp`, `goeseast`, `goeswest`, `meteosat`) on a
+half-hour one, a round fetching every slot its frame cache lacks so the
+window keeps its ten-minute step. A
 `loop` dispatch runs rounds until twenty past the next hour and yields to
 the next scheduled job (`scripts/successor_queued.sh`).
 
@@ -238,8 +327,8 @@ A round: compare the newest upstream frame with the live `window.json`
 upload into `<model>.<run>/<HHMM>/` with `make upload-r2 … ROUND=HHMM`
 (`WARM=false`), then prune: `make prune-r2-rounds` keeps the live run's
 newest two rounds (clock order; it lists only the run directory the
-pointer names), and on a run change `make prune-r2 KEEP=2` drops older
-runs. One log line per round records the newest frame's age and each
+pointer names) and the rounds the pointer and the live Item name, and on a
+run change `make prune-r2 KEEP=2` drops older runs. One log line per round records the newest frame's age and each
 step's seconds.
 
 With `SEGMENTS=true` a round's stores are cut into clock-aligned segments
@@ -268,7 +357,7 @@ last scheduled round ran 2026-10-05): the live window is paused and the
 volume is reached through the showcase cases. `gh workflow enable
 publish-mrms3d.yml` resumes the cron; nothing in the tree changes.
 
-### How the workflows are built
+### Workflow structure
 
 `publish-<model>.yml` for `himawari`, `himawarijp`, `goeseast`, `goeswest`,
 `jma`, `aurora`, `mrms` and `mrms3d` is a wrapper, like the forecast ones:
@@ -316,6 +405,18 @@ Per-source switches:
 | `meteosat` | 24 | as the disks plus the `EUMETSAT_*` secrets and `hdf5plugin` |
 | `aurora` | 12 | `FRAME_CACHE=true` (the feed has only its newest grid; `force` never clears the cache), `--group aurora` |
 
+The satellite workflows install `gdal-bin` whichever encoder converts,
+since the wheel's GDAL is a library with no GeoTIFF driver. The frame
+cache is `make pull-r2-frames` before the first build, `push-r2-frames`
+after every upload, every `FRAMES_PUSH_MINUTES` (10) while a build runs and
+after a round that fails, and `prune-r2-frames` (`MODEL=himawari`; the targets
+take every variable directory); the three NOAA disks pull the staged
+CAMEL months before the first build (`ANCILLARY=true`, `make
+pull-r2-ancillary`). `publish-meteosat.yml` also proves the runner's GDAL
+loads the JPEG-LS plugin on the fixture chunk before a round spends a
+download, and warns and builds nothing when the two `EUMETSAT_*` secrets
+are absent.
+
 ```sh
 ONCE=true scripts/window_rounds.sh                         # one MRMS round
 MODEL=jma HOURS=3 FRAME_CACHE=true ONCE=true scripts/window_rounds.sh
@@ -333,28 +434,45 @@ The CAMEL emissivity months the satellite rounds pull (`ANCILLARY=true`,
 [`stage-ancillary.yml`](../../.github/workflows/stage-ancillary.yml): at
 03:00 UTC on the 25th it stages the month in progress and the next for
 every region in `xuebuild/satellite/staging.py` (the 1st is the retry) and
-pushes them with `make push-r2-ancillary`. It is the only job that touches
+pushes them with `make push-r2-ancillary` (a `--size-only` sync, so an
+unchanged file costs nothing). It is the only job that touches
 Earthdata: the repository secrets `EARTHDATA_USERNAME` /
 `EARTHDATA_PASSWORD`, written to the runner's `~/.netrc` for the job and
 removed after; R2 is the usual three secrets. A dispatch takes one
 `region`, one `month` (`YYYY-MM`) and `dry_run`; it needs no GDAL.
+Locally, `make stage-ancillary MONTHS="2026-11" REGIONS="global"` does the
+same against your own `~/.netrc` (the `staging` dependency group; no
+GDAL).
 
 ## Point products
 
 Each runs on its own schedule, independent of the raster publishes, and
 withholds its pointer only when nothing contributed.
 
-| Product | Workflow | Cadence | Spec |
-|---|---|---|---|
-| Tropical cyclones | `publish-tc.yml` | twenty past every hour | [`docs/tc.md`](../tc.md) |
-| Tropical cyclone archive | `archive-tc.yml` | 00:50 UTC daily; backfill by dispatch | [`docs/tc.md`](../tc.md) §8 |
-| Airport share cards | `airport-images.yml` | on a push that changes the airport list or the drawing; dispatch to redraw | [`docs/airport.md`](../airport.md) §8 |
-| Airports | `publish-airport.yml` | every ten minutes | [`docs/airport.md`](../airport.md) |
-| Soundings | `publish-sounding.yml` | a quarter past every hour | [`docs/sounding.md`](../sounding.md) |
-| Surface stations | `publish-synop.yml` | three past every ten minutes | [`docs/synop.md`](../synop.md) |
-| Active fires | `publish-fire.yml` | twenty-three past every hour | [`docs/fire.md`](../fire.md) |
-| Air quality | `publish-aq.yml` | a quarter past and a quarter to every hour | [`docs/aq.md`](../aq.md) |
-| Weather warnings | a self-hosted timer (below); `publish-alerts.yml` by dispatch only | every five minutes | [`docs/alerts.md`](../alerts.md) |
+| Product | Workflow | Cadence | Kept | Spec |
+|---|---|---|---|---|
+| Tropical cyclones | `publish-tc.yml` | twenty past every hour | a year (`TC_KEEP=8760` in the workflow) | [`docs/tc.md`](../tc.md) |
+| Tropical cyclone archive | `archive-tc.yml` | fifty past every sixth hour (IBTrACS on the 00:50 run), NHC's a-decks weekly; backfill by dispatch | never pruned | [`docs/tc.md`](../tc.md) §8 |
+| Storm pictures | `archive-tc.yml`, after the archive is uploaded | with the archive | the index's; dropped ones after 30 days | [`docs/tc.md`](../tc.md) §10 |
+| Airport share cards | `airport-images.yml` | on a push that changes the airport list or the drawing; dispatch to redraw | the index's; dropped ones after 30 days | [`docs/airport.md`](../airport.md) §8 |
+| Airports | `publish-airport.yml` | every ten minutes | three hours (`AIRPORT_KEEP=18`) | [`docs/airport.md`](../airport.md) |
+| Soundings | `publish-sounding.yml` | a quarter past every hour | seven days (`SOUNDING_KEEP=168`) | [`docs/sounding.md`](../sounding.md) |
+| Surface stations | `publish-synop.yml` | three past every ten minutes | three hours (`SYNOP_KEEP=18`) | [`docs/synop.md`](../synop.md) |
+| Active fires | `publish-fire.yml` | twenty-three past every hour | six hours (`FIRE_KEEP=6`) | [`docs/fire.md`](../fire.md) |
+| Air quality | `publish-aq.yml` | a quarter past and a quarter to every hour: the networks post an hour between ten and fifty-five minutes after it ends | three hours (`AQ_KEEP=6`) | [`docs/aq.md`](../aq.md) |
+| Weather warnings | a self-hosted timer (below); `publish-alerts.yml` by dispatch only | every five minutes | three hours (`ALERTS_KEEP=36`) | [`docs/alerts.md`](../alerts.md) |
+
+`make prune-r2-<product>` keeps the newest `<PRODUCT>_KEEP` issues; the
+workflow passes the value in the table (its `keep` input overrides it).
+An hour or round the pointer already names is finished: a run that
+resolves to it (a dispatch landed in the same hour or ten minutes, or the
+schedule drifted) builds nothing, and each workflow's `force` input
+(`--force` on the build, e.g. `tc-build --issue … --force`) is the manual
+rebuild. The synop upload (`make upload-r2-synop`) copies every network
+file, then the stations files, then the index and the Item, and writes the
+pointer only once R2 reports the size of every file; `make
+live-synop-index` pulls the live index and both files of every network,
+checking each against the CRC32 the index states.
 
 ```sh
 make live-tc-index && make tc-build                  # previous index first, so ids carry over
@@ -398,7 +516,7 @@ times skipped) cannot promise. So `alerts` runs on a host:
   the host follows `main`, this script included, with no deploy of its own.
 - Then it journals the round into the monthly archive
   (`xue alerts-archive`, `docs/alerts.md` §12) under
-  `$STATE/alerts-archive/`, which must survive restarts: the journal and
+  `$STATE/alerts-archive/`, which must persist across restarts: the journal and
   the month in progress live only there until the hourly fold uploads
   them (`make upload-r2-alerts-archive`). A lost directory is seeded
   again from the published month; what it loses is the rounds journaled
@@ -418,10 +536,19 @@ times skipped) cannot promise. So `alerts` runs on a host:
   (`systemctl disable --now xue-alerts.timer`) and dispatch the workflow,
   or restore its cron.
 
+The boundary sets the rounds name (`docs/alerts.md` §9) are built and
+uploaded by hand, once per upstream release:
+
+```sh
+xue alerts-areas --set nws-zones --source <the downloaded release> --version 20261102 \
+  --output web/public/data/alerts-areas
+make upload-r2-alerts-areas SET=nws-zones VERSION=20261102
+```
+
 ## Indicators
 
 `publish-indicators.yml` (seventeen past every hour) reduces the published
-GFS, ECMWF IFS, AIFS and IFS HRES stores over the soybean regions and
+GFS, ECMWF IFS and AIFS stores over the soybean regions and
 appends the result under `indicators/` at the data root (spec:
 [`docs/indicators.md`](../indicators.md)). It reads the public stores over
 HTTPS and never touches a run's own publish, so it runs on its own schedule
@@ -481,10 +608,16 @@ write the same bytes. Writers: `build-bin` for a whole run,
 `assemble-run`, `showcase build` / `refresh` / `catalog`, each point
 product's build, and `xue stac --model <m> --run <r> [--round HHMM]` or
 `xue stac --product <p> --issue <i>` to rewrite one. Uploads: a run's Item
-with its manifest; the Collection, the live Item, the root catalog and its
-`index.html` (`xuebuild/stacindex.py`) with the pointer
-(`upload-r2-pointer`, `upload-r2-stac-collection`); the showcase's with
-`upload-r2-showcase`. The root catalog and `index.html` change only with the
+with its manifest; the live Item, the Collection, the root catalog and its
+`index.html` (`xuebuild/stacindex.py`) right after the pointer
+(`upload-r2-pointer`, `upload-r2-stac-collection`), never without it
+([above](#the-pointer-and-the-live-item)); the showcase's with
+`upload-r2-showcase` (the case Items, then `showcase/items.json`, both
+`no-cache` and held out of the immutable sync, then `showcase.json`, then
+the Collection); `make upload-r2` / `upload-r2-manifest` copy the
+run's Item. A point product's `upload-r2-<product>` copies the issue's Item
+with its index, then the pointer, then the live Item, the Collection and
+the catalog through `upload-r2-stac-collection STAC_DIR=<product>`. The root catalog and `index.html` change only with the
 registry, yet every publish of every source reaches them, so they are put only
 when R2's ETag differs from the local MD5 (`put_if_changed` in `mk/r2.mk`).
 
@@ -493,7 +626,7 @@ when R2's ETag differs from the local MD5 (`put_if_changed` in `mk/r2.mk`).
 ```sh
 make showcase-check                    # validate every definition
 make showcase CASE=zhengzhou-2021      # fetch, crop, encode, index
-make upload-r2-showcase                # cases, then the catalog
+make upload-r2-showcase                # cases, their Items, items.json, showcase.json, the Collection
 ```
 
 On a runner, [`showcase.yml`](../../.github/workflows/showcase.yml) takes
@@ -502,9 +635,16 @@ case ids by dispatch, pulls the live catalog rows first
 lists every case, builds and uploads. The archives sit in AWS us-east-1,
 where a runner is fastest. A case whose inputs exist only on one machine
 (a fire round cut from downloaded granules, a local frame cache) is built
-there and uploaded by hand: its own directory, then a `showcase.json`
-collected after `make live-showcase-catalog`, never a sync of the whole
-local tree. Authoring: [`showcase/README.md`](../../showcase/README.md).
+there and uploaded by hand: its own directory and its Item, then
+`showcase/items.json`, then `showcase.json`, then `showcase/collection.json`,
+the last three rewritten together by `xue showcase catalog` after `make
+live-showcase-catalog`, never a sync of the whole local tree. The shell lists
+the cases from `items.json` and reads `showcase.json` only where that cannot
+be read, so a case uploaded with `showcase.json` alone stays invisible.
+`make upload-r2-showcase` does it in that order and refuses, before uploading
+anything, a tree missing any of the three or whose `items.json` and
+`showcase.json` list different cases. Authoring:
+[`showcase/README.md`](../../showcase/README.md).
 
 ## The shell
 
@@ -539,10 +679,26 @@ the document's path in the repository: another document becomes its page, a
 schema the copy the site serves, anything else a link to GitHub. The site
 takes the viewer's icons and monospace face, mounted from `web/`
 (`site/assets/css/project.css`), and the theme's own palettes: Paper by
-default, the other presets in the menu. One theme
-template is overridden: `site/layouts/_partials/landing/sections/hero.html`,
+default, the other presets in the menu. Two theme
+templates are overridden: `site/layouts/_partials/landing/sections/hero.html`,
 a copy of OINK's with the home page's cover made a link, which an OINK
-upgrade has to carry over.
+upgrade has to carry over, and `site/layouts/_partials/content/markdown-links.html`,
+which turns off OINK's own link resolution in the Markdown output so that
+`site/layouts/all.md` resolves the documents' links as the HTML render hook
+does. `site/go.mod` replaces `github.com/pgsty/oink`
+with a commit on the `protomaps` branch of `github.com/ringsaturn/oink`, the
+theme plus Protomaps vector basemaps for `map` fences; an OINK upgrade
+rebases that branch and moves the replacement to its new commit.
+
+The home page (`site/data/home/en.yaml`) carries the explainer film as
+YouTube's own player: an `<iframe>` from `www.youtube-nocookie.com`, written
+as raw HTML in a `markdown` section and sized by `.xue-film` in
+`project.css`. It is not the theme's video card, which mounts the player on
+the first click: Safari and the mobile browsers do not let a player mounted
+that way start by itself, so a card takes two clicks there.
+`loading="lazy"` holds the player's requests until the section nears the
+viewport. A `Content-Security-Policy` on the origin would have to allow the
+host in `frame-src`.
 
 To preview, from `site/`: `hugo server` (Hugo 0.170 or later; the theme is a
 Go module pinned in `site/go.mod`, so Go is needed too). Restart it after

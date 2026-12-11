@@ -1,25 +1,32 @@
 # The STAC catalog
 
-The shell reads the JSON it always has: a run's `manifest.json` (schema v5),
-the per-model live pointer (schema v1), `showcase.json`. None of that
-changes here. Beside them the encoder derives a static [SpatioTemporal
-Asset Catalog](https://stacspec.org/) (STAC 1.1.0), so the Zarr stores can
-be found the way that ecosystem finds data: `pystac` walks the catalog,
+The encoder derives a static [SpatioTemporal Asset
+Catalog](https://stacspec.org/) (STAC 1.1.0) beside the JSON it always
+writes (a run's `manifest.json`, schema v5; the per-model live pointer,
+schema v1; `showcase.json`). The shell opens runs from it: a live run from
+its source's live Item, rebuilt into the manifest it stands for
+(§"Rebuilding the manifest from the Item"), a mosaic's members from theirs,
+the showcase list from `showcase/items.json` and a case from its Item, a
+point product's index from its live Item's `index` asset. It reads the
+pointer and the manifest (or `showcase.json`, a point product's pointer)
+only where the Item is missing or is not one it reads, such as an Item
+published before the fields the manifest is rebuilt from, and polls a
+source through whichever of the two it opened the run with. The Zarr
+stores can be found the way the STAC ecosystem finds data too: `pystac` walks the catalog,
 [`xpystac`](https://github.com/stac-utils/xpystac) / `odc-stac` open an
 Item's `application/vnd.zarr` asset into xarray, and a STAC browser lists
 the runs. This document is the contract: the layout, what each document
 carries, and where it comes from.
 
-The catalog is derived, not authoritative. Every document is a pure
+The catalog is derived. Every document is a pure
 function of a manifest, a point product's `index.json`, a `showcase.json`
 row and the source registry
 (`xuebuild/stac.py`), with no timestamps and no host names, which lets a
 run built whole and a run built in pieces write the same bytes
 (`tests/test_assemble.py`) and lets any document be regenerated from what
-is on disk. The manifest stays what the shell validates and opens; a field
-the catalog has and the manifest lacks is a summary. Should the manifest
-itself become a STAC Item (a possible schema v6), this layer is what it
-would become.
+is on disk. The manifest the shell validates is the one rebuilt from the
+Item, held to the same rules as a fetched one; a field the catalog has and
+the manifest lacks is a summary.
 
 ## Layout
 
@@ -28,7 +35,7 @@ pointers:
 
 | Path | STAC object | Mutable | Written by |
 |---|---|---|---|
-| `catalog.json` | the root Catalog: one `child` per source with a live feed, one per point product a pipeline publishes (all but `nexrad`), one for the showcase | yes (a pure function of the registry) | every publish, `showcase catalog` |
+| `catalog.json` | the root Catalog: one `child` per source with a live feed (but a paused one: its prose in `xuebuild/stac_prose.json` says `"paused": true`, its runs are off the bucket), one per point product a pipeline publishes (all but `nexrad`), one for the showcase | yes (a pure function of the registry) | every publish, `showcase catalog` |
 | `<source>/collection.json` | one Collection per source (`gfs`, `ecmwf`, `ifs`, `aifs`, `sflux`, `hrrr`, `mrms`, `jma`, `cma`), the STAC face of the live pointer | yes | `build-bin` (whole run), `assemble-run` |
 | `<source>/item.json` | the live Item: the run's Item relocated to a path that never changes | yes, replaced by every publish | same |
 | `<source>.<run>/item.json` | one Item per published run, beside its manifest | rewritten in place by a top-up, like the manifest | `build-bin` (whole run), `assemble-run` |
@@ -37,7 +44,28 @@ pointers:
 | `<product>.<issue>/item.json` | one Item per issue, beside its `index.json` | no | same |
 | `showcase/collection.json` | the Collection of the historical cases | yes | `showcase build` / `refresh` / `catalog` |
 | `showcase/<case>/item.json` | one Item per case, beside its manifest | rewritten by `showcase refresh` | same |
+| `showcase/items.json` | a static ItemCollection: every case Item, relocated to `showcase/` | yes | same |
 | `index.html` | not a STAC object: the root's landing page for a reader arriving in a browser, naming `catalog.json` and these documents, listing every Collection with its licence (`xuebuild/stacindex.py`, from the registry and the prose, so a pure function like the catalog); the live run and extent are read from each Collection in the browser | yes (with the catalog) | wherever the catalog is, uploaded with it |
+
+The flowchart below is the hierarchy of the documents in this table, with
+the links between them as the sections below define them.
+
+```mermaid
+flowchart TD
+    cat["catalog.json"] -->|child| sc["‹source›/collection.json"]
+    cat -->|child| pc["‹product›/collection.json"]
+    cat -->|child| shc["showcase/collection.json"]
+    sc -->|item| li["‹source›/item.json<br>live Item"]
+    sc -->|"alternate, xue:runs"| ri["‹source›.‹run›/item.json"]
+    li --> ast["assets: manifest, bundles.zarr,<br>series, columns"]
+    ri --> ast
+    pc -->|item| pli["‹product›/item.json<br>live Item"]
+    pc -->|alternate| pi["‹product›.‹issue›/item.json"]
+    pli --> idx["index asset: index.json"]
+    pi --> idx
+    shc -->|item| cs["showcase/‹case›/item.json"]
+    shc -->|items| ic["showcase/items.json"]
+```
 
 Mutable documents are served `no-cache`, like the pointer; an Item is too,
 since a STAC client fetches it by its plain name rather than under a `?v=`
@@ -49,18 +77,22 @@ There are no `self` links for the same reason.
 The point products' documents are the same three shapes over an
 `index.json` instead of a manifest; §"Point products" below.
 
-Only the newest run per source is kept on the bucket (`prune-r2`), an hour
-for HRRR and minutes for an MRMS round, so a link into `<source>.<run>/`
-stops resolving when the run is pruned, and a client that bookmarked one,
-or held a Collection in its cache, would get a 404. The Collection
-therefore lists one Item at a stable path: `<source>/item.json`, the run's
+The bucket keeps a source's newest `KEEP` runs (`prune-r2`; two for a
+forecast model, so the live run and the one before it), and a run lasts
+a few cycles at most: an hour or two for HRRR, minutes for an MRMS
+round. A link into `<source>.<run>/` stops resolving when the run is
+pruned, and a client that bookmarked one, or held a Collection in its
+cache, would get a 404. The live run is therefore reached through one Item
+at a stable path: `<source>/item.json`, the run's
 Item with every relative href rewritten to reach into the run directory
 (`../gfs.2026091512/bundles.zarr`) and nothing else changed
 (`relocate_item`). Its `item` and `latest-version` links both name it; an
 `alternate` link names the run's own copy beside its manifest (a round of a
 rolling window has none: below). A client
-that wants the live run follows `item`; one that wants the pointer's own
+that needs the live run follows `item`; one that needs the pointer's own
 fields follows `xue:pointer` (`../latest.json`, `../latest-<source>.json`).
+One that needs an earlier run still on the bucket reads the Collection's
+`xue:runs` (§"The source Collection").
 The live Item's assets still name objects that are deleted when the run is
 superseded, so a client holds it no longer than the source's cadence, the
 way the shell polls the pointer.
@@ -76,8 +108,8 @@ sources only), [datacube v2.3.0](https://github.com/stac-extensions/datacube),
 
 Time. The Item covers the run's whole axis: `start_datetime` /
 `end_datetime` are the union of every axis the manifest's bundle metadata
-carries (a rate that starts at the first step widens nothing; f240 is the
-end), and `datetime` repeats the start so a client that sorts on it can.
+carries (a rate that starts at the first step widens nothing; the last
+frame is the end), and `datetime` repeats the start so a client that sorts on it can.
 The `time` dimension carries `step` when the axis is uniform and `values`
 (the exact instants, the datacube extension's spelling) when it is not —
 GFS is hourly to F120 and 3-hourly after, which one step cannot state — so
@@ -91,7 +123,7 @@ observation (MRMS) declares no forecast fields; its `xue:observation` is
 Space. Every bundle entry carries the bundle's own full grid as `grid` — the
 same block a store's `attributes.xue.grid` holds — so the Item reads an
 exact grid and states it again, verbatim, as `xue:grid`, for a client that
-wants the origin and steps without parsing `cube:dimensions`. A manifest
+needs the origin and steps without parsing `cube:dimensions`. A manifest
 written before the field falls back to the bundle metadata a run's core
 scalars always carry: the retired H.264 companion's on a run published with
 one (the full grid), else a poster's, which is the grid decimated two to one
@@ -139,11 +171,16 @@ own. Every asset carries `xue:kind` (`store`, `container`, `poster`,
 `video`, `video-index`, `manifest`), data assets `xue:tier` (`full`, or
 the rung's name `half` / `quarter` / `eighth`, read off the variant's
 file suffix; the manifest lists a bundle's rungs in ascending factor
-order), and reduced ones `xue:grid` (`width`, `height`). A shared store
-(`bundles[.<tier>].zarr`, or a segment of one) is the href of every bundle's
-asset of its tier, one asset per bundle as before; each such asset carries
-`xue:bundle`, the bundle id a reader selects in the group's `xue_bundles`
-(`docs/zarr-profile.md`, "Reading"). Sizes and checksums use the file
+order), and reduced ones `xue:grid` (`width`, `height`). Every asset of a
+bundle (its stores and containers at every tier, its segments, its series
+store, its poster, the retired video and its index) carries `xue:bundle`,
+the bundle's id; only the `manifest` and `columns` assets belong to none. A
+shared store (`bundles[.<tier>].zarr`, or a segment of one) is the href of
+every bundle's asset of its tier, one asset per bundle as before; there
+`xue:bundle` is also the id a reader selects in the group's `xue_bundles`
+(`docs/zarr-profile.md`, "Reading"), whereas a store of one bundle
+(`<bundle>.zarr`, a series store) carries its metadata in
+`attributes.xue`. Sizes and checksums use the file
 extension: `file:size` is the manifest's `byteLength` (for a store, the
 bundle's share of its objects: its arrays and the coordinates it uses), and
 `file:checksum` is
@@ -156,6 +193,65 @@ bare `xue:crc32` on every asset is the artifact's `?v=`.
 `application/vnd.zarr` is the media type pystac 1.14 registers for a Zarr
 store (`MediaType.VND_ZARR`); the `application/vnd+zarr` spelling older
 catalogs carry is the same thing.
+
+### Rebuilding the manifest from the Item
+
+Every manifest field the shell reads is in the run Item, so a viewer can
+open a run from its Item alone and the Item can stand in for the manifest.
+Beside the fields above, the Item carries:
+
+| Field | On | Value | From the manifest |
+|---|---|---|---|
+| `xue:bundles` | properties | the bundle ids in the manifest's order | `bundles[].variable` |
+| `xue:run` | properties | the live pointer's `run` (`2026120218`): the hour of `runTime` as `YYYYMMDDHH`, for a rolling round too (on a case Item, the row's `run`), so no reader parses the Item id | `runTime` |
+| `xue:bundleGrid` | every full-tier store and container asset of a bundle whose entry has a `grid` | that block, verbatim (bundles of one run may differ, so the Item-level `xue:grid` does not stand for each; an asset's `xue:grid` stays a tier's `{width, height}`) | `bundles[].grid` |
+| `xue:bandwidth` | every reduced-tier store and container asset (both, when the tier ships both) | an integer, bits per second | `bundles[].variants[].bandwidth` |
+| `xue:metadata` | every `<bundle>-poster` asset | the poster's bundle metadata, parsed: an object equal to what `metadataJson` parses to (its axis, profile and variables, and the poster's grid), of any `schemaVersion` a manifest's poster may hold (1 and 2 included, which readers read forever) | `bundles[].poster.metadataJson` |
+
+A reader rebuilds the manifest this way. It first checks that the
+`manifest` asset's href carries the `?v=` its `xue:crc32` states, the same
+check a viewer makes of a pointer and the manifest it names; an Item where
+the two differ is refused. `schemaVersion`, `model`,
+`product`, `runTime` and `forecastHours` are `xue:manifestSchemaVersion`,
+`xue:model`, `xue:product`, `xue:runTime` and `xue:forecastHours`. One
+bundle entry per id of `xue:bundles`, in that order; its assets are those
+whose `xue:bundle` is the id. The keys follow a grammar (the bundle id,
+then `-xue`, `-series`, `-<tier>`, `-<tier>-xue`, `-poster` or
+`@<segment>`), which is informative only: a reader selects by the fields,
+never by parsing a key.
+
+- the full tier is the assets with `xue:tier` `full`, `xue:kind` `store`
+  or `container` and no `xue:series`. A store is the entry's `zarr`
+  (`path` the href, `byteLength` `file:size`, `crc32` `xue:crc32`), a
+  container its `path`, `byteLength` and `crc32`; `grid` is the asset's
+  `xue:bundleGrid` when it carries one;
+- a store cut into segments is one asset per segment, each with
+  `xue:segment`. The writer lists them in ascending time order (the
+  manifest's), but a reader orders them by `xue:segment`, whose
+  `YYYYMMDDHHMM` strings sort chronologically, and never by the order of
+  the keys: the entry's `zarr` is `{byteLength, segments}`, `segments`
+  those assets as stores in that order and `byteLength` the sum of their
+  `file:size`;
+- the asset with `xue:series` is `series`;
+- each reduced tier is a variant, in ascending factor order (`half`,
+  `quarter`, `eighth`): `width` and `height` from its `xue:grid`,
+  `bandwidth` from `xue:bandwidth`, its store (or segments) and its
+  container as for the full tier;
+- the asset with `xue:kind` `poster` is `poster`: `width` and `height` from `xue:grid`,
+  `path`, `byteLength`, `crc32`, and `metadataJson` the serialization of
+  `xue:metadata`;
+- `columns` is the manifest's `columns`.
+
+The shape a viewer holds such an Item to is
+[`schemas/stac-item.schema.json`](schemas/stac-item.schema.json) (run and
+case Items alike; `schemas/stac-itemcollection.schema.json` for
+`showcase/items.json`), beside the STAC specification's own schemas.
+Hrefs are relative to the Item, so a reader resolves them against the
+Item's own URL: the live Item's reach into the run's directory
+(`../gfs.2026091512/bundles.zarr`). The retired video block is not
+rebuilt; the shell leaves it unread. What the shell adds in memory and
+never reads off the wire (a borrowed bundle's `borrowed` block) has no
+field here.
 
 ## The source Collection
 
@@ -170,11 +266,27 @@ and the model. `extent` is the live run's: its bbox, its
 run's own Item, `xue:pointer` to the live pointer, `license`. A round of a
 rolling window (`build-bin --round`: MRMS, JMA, the radars, the satellites)
 writes no Item beside its manifest, so its Collection has no `alternate`:
-a round lives minutes, nothing reads its own copy, and on a feed that
+a round is kept minutes, nothing reads its own copy, and on a feed that
 publishes every few minutes the object would be one more bucket write per
 round. The live Item is still the round's Item, relocated (its id
 `<source>.<run>.<HHMM>`). `xue:live`
 repeats the Item id and `xue:pointer` the pointer's file name.
+
+A run with an Item of its own also lists the runs the bucket keeps beside
+it. `xue:runs` names their directories, the live run first and then the
+earlier ones, newest first (`["gfs.2026120606", "gfs.2026120600"]`), and
+each earlier run has an `item` link to its own Item beside its manifest
+(`../gfs.2026120600/item.json`), titled with that run's title. The
+writer never lists the bucket: the list is the one the Collection on the
+bucket carried, with the run going live put in front and cut to the
+publish's `KEEP` (`xue collection-runs`, run by `upload-r2-pointer` just
+before the Collection goes up). Publishing the live run again (a top-up, a
+column attach) leaves the list as it is. A Collection written before the
+field counts as listing only its live run. `prune-r2` keeps every run the
+live Collection lists, so a listed Item is never deleted while the
+Collection names it. The extent and the `forecast:reference_datetime`
+summary stay the live run's. A rolling round's Collection carries no
+`xue:runs`.
 
 ## Point products
 
@@ -298,8 +410,7 @@ asset — the window manifest — spans them all. Assets carry `xue:kind`
 The live Item at `<product>/item.json` is that Item relocated
 (`relocate_item`), every href reaching into the issue directory, so
 the URL a client bookmarks still resolves after the issue it named is
-pruned — seven days for the soundings and the tracks, three hours for the
-airport, synop and nexrad rounds, six hours for the fire rounds.
+pruned (each product's retention is in its own document).
 An issue whose build withheld the pointer (no source contributed, both
 observation sources failed, no FIRMS file arrived) gets its own Item and nothing else: the
 Collection and the live Item follow the pointer, as a source's do.
@@ -307,7 +418,8 @@ Collection and the live Item follow the pointer, as a source's do.
 ## The showcase
 
 `showcase/collection.json` lists one `item` link per case in
-`showcase.json`'s order (newest event first); its extent is the union of
+`showcase.json`'s order (newest event first), and an `items` link to
+`showcase/items.json`; its extent is the union of
 theirs (first) followed by each case's own, and its `license` is `other`
 because the cases come from several sources; each Item states its own
 under `license`. `showcase/<case>/item.json` derives from the case's
@@ -318,7 +430,58 @@ should find the case by, with the period in `start_datetime` /
 whole thirteen-locale maps sit under `xue:title` / `xue:summary`, with
 `xue:tags`, `xue:credit`, `xue:defaultVariable`, `xue:eventTime`. A
 forecast case declares the forecast fields like a run; an observation case
-does not. Assets are the same per-bundle set as a run's.
+does not. Assets are the same per-bundle set as a run's, and the manifest
+is rebuilt from them the same way.
+
+Every other field of the row the shell reads is carried verbatim, so a
+viewer lists and opens a case from its Item alone: `xue:run`,
+`xue:dataBbox`, `xue:variables`, `xue:byteLength`, and, when the row has
+them, `xue:timeZone`, `xue:timeline`, `xue:view`, `xue:markers`,
+`xue:captions`, `xue:parts`, `xue:wind`, `xue:imagery`, `xue:radar`,
+`xue:fire`, `xue:river`, `xue:context` (the blocks' paths stay relative to
+the case's directory, as in the row). The rest of the row is a field the
+Item has under another name: `id` is the Item's `id` and `xue:case`,
+`title` and `summary` `xue:title` and `xue:summary`, `modelId`
+`xue:source`, `model`, `product`, `runTime` and `forecastHours` the
+manifest's (`xue:model`, …), `bbox` `xue:bbox`, `grid` `xue:grid` (the
+row's `{width, height}`), `manifestPath` `showcase/<id>/manifest.json`, and
+`manifestCrc32` the `manifest` asset's `xue:crc32`.
+
+A case's `xue:source`, whether it declares the forecast fields, and its
+`license` come from the registry's entry for the row's `modelId`. A
+showcase published outside this catalog may hold cases of a source the
+registry does not have; its publisher describes each such source to
+`write_showcase_documents` (`sources`, by `modelId`: `id`, the same
+`modelId`; `observation`, a boolean; `license`, an SPDX license id, or
+`other` with the terms linked from its own pages, matching STAC's
+`^[\w\-\.\+]+$`). A registered source cannot be described again, and every
+description is checked whether a case names it or not.
+
+Such a showcase also describes itself (`site`): its root catalog's `id`
+(not `xue`), `title` and `description`, and its Collection's `title`,
+`description` and `providers` (STAC Provider objects: `name`, and
+optionally `description`, `roles` out of `licensor`, `producer`,
+`processor`, `host`, and an absolute `url`). Its `showcase/collection.json`
+then carries those in place of this catalog's, and its `catalog.json`,
+beside `showcase/`, is a Catalog of that id with one `child`, the
+showcase, so every `root` and `parent` link of its Items, Collection and
+`items.json` reaches a document. No landing page is written. `root=False`
+writes no root catalog at all, for a publisher that keeps its own there.
+Its `showcase/items.json` is what the shell lists the cases from;
+`showcase.json` is read only while the shell still falls back to it.
+
+`showcase/items.json` is every case Item in one document, so a reader
+lists the cases (the viewer's showcase page) in one request: a static
+STAC ItemCollection (`{"type": "FeatureCollection", "features", "links"}`)
+whose features are the case Items in `showcase.json`'s order, each
+relocated from `showcase/<case>/` to `showcase/` (`relocate_item`: the
+same Item, its hrefs reaching the same objects, `<case>/bundles.zarr`,
+`../catalog.json`), and whose links are `root` (`../catalog.json`) and
+`parent` (`collection.json`). The Collection names it with rel `items`,
+type `application/geo+json`: the rel OGC API Features and the STAC API
+give a Collection's items endpoint, which here is one static file rather
+than a paged search. It is written with the Collection and served
+`no-cache` like it.
 
 ## Producing it
 
@@ -327,25 +490,27 @@ built in pieces write the run's Item, the live Item, the Collection and the
 catalog right after the manifest and the pointer (the report's `stac` names
 the four files); a piece of a fanned-out publish (`build-bin --bundles`)
 writes none, since an Item describes a whole run. `showcase build`,
-`refresh` and `catalog` write the cases' documents whenever they rewrite
-`showcase.json`. `make upload-r2` / `upload-r2-manifest` copy the run's
-Item with the manifest, `make upload-r2-pointer` copies the live Item, the
-Collection and the catalog with the pointer (the Item first, so the
-Collection never names a live Item that is not there yet), and `make
-upload-r2-showcase` the showcase's, all through the same targets the
-scheduled workflows call. A publish that predates this document has no
-Item, and that is not an error.
+`refresh` and `catalog` write the cases' documents (the Items,
+`items.json`, the Collection) whenever they rewrite `showcase.json`. The run's Item is uploaded with the manifest; the live
+Item, the Collection and the catalog with the pointer, the Item first, so
+the Collection never names a live Item that is not there yet; the
+showcase's with the showcase. The live Item and the pointer are a source's
+two mutable documents and name the same run: neither is uploaded without
+the other, and a run either names is never pruned
+([`contribution/publishing.md`](contribution/publishing.md#the-pointer-and-the-live-item)).
+`showcase/items.json` and `showcase.json` likewise go up together. Which targets do it is in
+[`contribution/publishing.md`](contribution/publishing.md#stac-catalog).
+A publish that predates this document has no Item, and that is not an
+error.
 
 A point product's build (`xue sounding-build`, `airport-build`,
 `tc-build`) writes the same four documents right after its index and
 pointer, from the index on disk, and reports them the same way;
 `xue stac --product sounding|airport|tc --issue <YYYYMMDDHH|YYYYMMDDHHMM>`
-rewrites them for an issue already built. `make upload-r2-sounding`,
-`upload-r2-airport` and `upload-r2-tc` copy the issue's Item with its
-index (`no-cache`, `application/geo+json`, held out of the immutable
-sync), then the pointer, then the live Item, the Collection and the
-catalog through `upload-r2-stac-collection STAC_DIR=<product>` — the same
-target and the same order as a run's.
+rewrites them for an issue already built. The issue's Item is uploaded
+with its index (`no-cache`, `application/geo+json`, held out of the
+immutable sync), then the pointer, then the live Item, the Collection and
+the catalog — the same order as a run's.
 
 Every document is validated on write against a structural contract
 (`validate_item` / `validate_collection` / `validate_catalog` in
@@ -364,13 +529,13 @@ gfs = catalog.get_child("gfs")
 run = next(gfs.get_items())  # the live Item, …/gfs/item.json
 asset = run.assets["tmp2m"]
 store = asset.get_absolute_href()  # …/gfs.<run>/bundles.zarr, every bundle of the run
-ds = xr.open_zarr(store)  # the profile in docs/zarr-profile.md
+ds = xr.open_zarr(store, zarr_format=3)  # the profile in docs/zarr-profile.md
 tmp2m = ds["tmp2m"]  # arrays are named by variable; xue:bundle names the bundle
 ```
 
 `run.properties["cube:variables"]` says what else the run carries and in
 which unit; `run.assets["manifest"].href` is the manifest under its `?v=`,
-for a client that wants the shell's own view of the same run.
+for a client that needs the shell's own view of the same run.
 
 ---
 

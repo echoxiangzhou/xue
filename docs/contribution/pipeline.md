@@ -14,7 +14,7 @@ axis as `(last_hour, step)` segments ending at `horizon_hours` (the
 `--hours` default), `cycle_hours`, inputs, published bundles, grid, ladder,
 fetch concurrency. Adding a model starts here; the native encoder reads
 `rust/xue/registry.json`, and the shell's mirror is `FORECAST_MODELS` in
-`web/src/data/manifest.ts`.
+`web/src/data/models.ts`.
 
 **`variables.py`** — one entry per variable in GRIB2 terms (triple, surface,
 label, unit) plus matching hints (`.idx` phrase, ECMWF param,
@@ -117,7 +117,7 @@ A variable empty at the analysis (`optional_at_analysis`) is listed by
 the first step. A variable a source writes only from some hour on
 (`SourceSpec.variable_first_hours`: CMA-GEPS's 24-hour probabilities, from
 F024) is listed there too and starts at that hour: earlier frames are
-neither asked for it (`fetch.py`, `assemble.py`) nor read, and a build
+neither asked for it (`fetch/`, `assemble.py`) nor read, and a build
 whose hours end before it leaves the bundle out with a warning. A variable
 a source writes only every so many hours (`SourceSpec.variable_step_hours`:
 ECMWF's 24-hour probabilities, every 12 h from F024 on a 3/6-hourly run) is
@@ -139,7 +139,7 @@ totals exactly as `interval_precipitation` derives `prate` from `apcp`
   III is JPEG 2000, which the wheel's GDAL reads through the OpenJPEG
   `scripts/build-gdal-minimal.sh` links.
 - `VariableSpec.fill_values`: GDAL nodata becomes the codebook bottom
-  **before** unit conversion, in both encoders. The format has no bitmap.
+  before unit conversion, in both encoders. The format has no bitmap.
 
 ## Registry snapshots
 
@@ -154,7 +154,7 @@ commit). Widening a source's inputs means recutting its crop fixture
 
 ## Modules
 
-- **`fetch.py` → `idx.py` / `grib2.py`**: byte-range fetches of exact GRIB
+- **`fetch/` → `http.py`, `idx.py` / `grib2.py`**: byte-range fetches of exact GRIB
   records, one `.idx` + range set per family. Which code fetches a source
   is its `SourceSpec.feed`, looked up in `feeds.py`
   ([sources.md](sources.md), "Feeds"). A source whose `packing` is `ccsds`
@@ -245,8 +245,8 @@ commit). Widening a source's inputs means recutting its crop fixture
   against `make live-store-groups`), rewriting the group documents under a
   new `?v=`; `force` rebuilds all. `tests/test_assemble.py` holds split and
   top-up builds byte-identical to a whole one, store and group documents
-  included, so **nothing cross-variable may enter a bundle's arrays or its
-  manifest entry**: the group document is the one object several bundles
+  included, so nothing cross-variable may enter a bundle's arrays or its
+  manifest entry: the group document is the one object several bundles
   share, and it is a merge of per-bundle parts.
   A merge onto a base keeps the base's `columns` only when no rebuilt bundle
   is a member of the column store and the source still lists columns;
