@@ -29,19 +29,13 @@ export interface AgentMapAction {
 export interface AgentBridge {
   getContext(): AgentMapContext;
   applyAction(action: AgentMapAction): void;
+  captureSnapshot(): Promise<string | null>;
 }
 
 interface ChatTurn {
   role: "user" | "assistant";
   content: string;
-}
-
-interface HealthResponse {
-  status: string;
-  llmConnected: boolean;
-  llmModel: string;
-  griddedSources: number;
-  pointProducts: number;
+  imageDataUrl?: string;
 }
 
 const QUICK_PROMPTS: readonly string[] = [
@@ -51,6 +45,9 @@ const QUICK_PROMPTS: readonly string[] = [
   "当前有哪些最新可用数据源与实时台风/预警？",
 ];
 
+const DEFAULT_VISION_PROMPT =
+  "请结合当前地图画面与数据，分析图中呈现的主要气象/海洋形势、关键锋区/涡旋/极值特征及关注建议。";
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, "&amp;")
@@ -59,21 +56,47 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-/** Minimal safe markdown formatter (bold, inline code, headings, bullet lists, line breaks). */
+/** Minimal safe markdown formatter (bold, inline code, headings, tables, bullet lists, line breaks). */
 function renderMarkdown(raw: string): string {
   const escaped = escapeHtml(raw);
   const lines = escaped.split("\n");
   const out: string[] = [];
   let inList = false;
+  let i = 0;
 
-  for (const line of lines) {
+  while (i < lines.length) {
+    const line = lines[i]!;
     const trimmed = line.trim();
+
+    // Markdown pipe table
+    if (trimmed.startsWith("|") && trimmed.endsWith("|") && i + 1 < lines.length && /^\|[\s:|-]+\|$/.test(lines[i + 1]!.trim())) {
+      if (inList) {
+        out.push("</ul>");
+        inList = false;
+      }
+      const headers = trimmed.slice(1, -1).split("|").map((c) => c.trim());
+      out.push('<div class="agent-table-wrap"><table class="agent-table"><thead><tr>');
+      for (const h of headers) out.push(`<th>${inlineFormat(h)}</th>`);
+      out.push("</tr></thead><tbody>");
+      i += 2;
+      while (i < lines.length && lines[i]!.trim().startsWith("|") && lines[i]!.trim().endsWith("|")) {
+        const cells = lines[i]!.trim().slice(1, -1).split("|").map((c) => c.trim());
+        out.push("<tr>");
+        for (const c of cells) out.push(`<td>${inlineFormat(c)}</td>`);
+        out.push("</tr>");
+        i += 1;
+      }
+      out.push("</tbody></table></div>");
+      continue;
+    }
+
     if (/^[-*]\s+/.test(trimmed)) {
       if (!inList) {
         out.push("<ul>");
         inList = true;
       }
       out.push(`<li>${inlineFormat(trimmed.replace(/^[-*]\s+/, ""))}</li>`);
+      i += 1;
       continue;
     }
     if (inList) {
@@ -89,6 +112,7 @@ function renderMarkdown(raw: string): string {
     } else {
       out.push(`<p>${inlineFormat(line)}</p>`);
     }
+    i += 1;
   }
   if (inList) out.push("</ul>");
   return out.join("");
@@ -113,10 +137,6 @@ export function mountAgentDrawer(toggleButton: HTMLButtonElement | null, bridge:
     <header class="agent-header">
       <div class="agent-title-wrap">
         <span class="agent-title">AI 气象海洋助手</span>
-        <span class="agent-status" id="agent-status">
-          <span class="agent-dot" id="agent-dot"></span>
-          <span id="agent-status-text">检查连接中…</span>
-        </span>
       </div>
       <div class="agent-header-actions">
         <button type="button" class="agent-icon-btn" id="agent-clear" title="清空对话" aria-label="清空对话">
@@ -129,7 +149,14 @@ export function mountAgentDrawer(toggleButton: HTMLButtonElement | null, bridge:
     </header>
     <div class="agent-messages" id="agent-messages"></div>
     <form class="agent-composer" id="agent-form">
-      <textarea id="agent-input" rows="2" placeholder="问天气海况、多模式对比、作业窗口，或直接控制地图…"></textarea>
+      <button type="button" class="agent-vision-btn" id="agent-vision-btn" title="截取当前地图画面进行识图分析" aria-label="识图分析当前画面">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+          <circle cx="12" cy="13" r="4" />
+        </svg>
+        <span>识图</span>
+      </button>
+      <textarea id="agent-input" rows="2" placeholder="问天气海况、多模式对比，或点左侧「识图」解读当前画面…"></textarea>
       <button type="submit" class="agent-send" id="agent-send" aria-label="发送">发送</button>
     </form>
   `;
@@ -140,10 +167,9 @@ export function mountAgentDrawer(toggleButton: HTMLButtonElement | null, bridge:
   const formEl = drawer.querySelector<HTMLFormElement>("#agent-form")!;
   const inputEl = drawer.querySelector<HTMLTextAreaElement>("#agent-input")!;
   const sendBtn = drawer.querySelector<HTMLButtonElement>("#agent-send")!;
+  const visionBtn = drawer.querySelector<HTMLButtonElement>("#agent-vision-btn")!;
   const closeBtn = drawer.querySelector<HTMLButtonElement>("#agent-close")!;
   const clearBtn = drawer.querySelector<HTMLButtonElement>("#agent-clear")!;
-  const dotEl = drawer.querySelector<HTMLSpanElement>("#agent-dot")!;
-  const statusTextEl = drawer.querySelector<HTMLSpanElement>("#agent-status-text")!;
 
   let open = false;
   let busy = false;
@@ -173,31 +199,12 @@ export function mountAgentDrawer(toggleButton: HTMLButtonElement | null, bridge:
     messagesEl.appendChild(wrap);
   }
 
-  async function refreshHealth(): Promise<void> {
-    try {
-      const resp = await fetch("/api/agent/health", { cache: "no-store" });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const h = (await resp.json()) as HealthResponse;
-      if (h.llmConnected) {
-        dotEl.dataset.state = "ready";
-        statusTextEl.textContent = `${h.llmModel} 已就绪 · ${h.griddedSources} 模式`;
-      } else {
-        dotEl.dataset.state = "standby";
-        statusTextEl.textContent = `待接入 ${h.llmModel} · ${h.griddedSources} 模式工具就绪`;
-      }
-    } catch {
-      dotEl.dataset.state = "offline";
-      statusTextEl.textContent = "Agent 服务未连接";
-    }
-  }
-
   function setOpen(next: boolean): void {
     open = next;
     drawer.hidden = !open;
     drawer.classList.toggle("is-open", open);
     toggleButton!.setAttribute("aria-expanded", String(open));
     if (open) {
-      void refreshHealth();
       inputEl.focus();
     }
   }
@@ -246,17 +253,41 @@ export function mountAgentDrawer(toggleButton: HTMLButtonElement | null, bridge:
     return `地图联动：${parts.join(" · ") || "更新视图"}`;
   }
 
-  async function submit(): Promise<void> {
-    const text = inputEl.value.trim();
-    if (!text || busy) return;
+  async function submit(withVision = false): Promise<void> {
+    if (busy) return;
+    let text = inputEl.value.trim();
+    if (!text) {
+      if (!withVision) return;
+      text = DEFAULT_VISION_PROMPT;
+    }
+
+    let imageDataUrl: string | undefined;
+    if (withVision) {
+      visionBtn.disabled = true;
+      try {
+        const snap = await bridge.captureSnapshot();
+        if (snap) imageDataUrl = snap;
+      } finally {
+        visionBtn.disabled = false;
+      }
+    }
 
     inputEl.value = "";
-    history.push({ role: "user", content: text });
+    history.push({ role: "user", content: text, ...(imageDataUrl ? { imageDataUrl } : {}) });
     const userBubble = appendBubble("user");
-    userBubble.body.textContent = text;
+    if (imageDataUrl) {
+      const img = document.createElement("img");
+      img.src = imageDataUrl;
+      img.alt = "当前地图画面";
+      img.className = "agent-thumb";
+      userBubble.body.appendChild(img);
+    }
+    const textDiv = document.createElement("div");
+    textDiv.textContent = text;
+    userBubble.body.appendChild(textDiv);
 
     const assistantBubble = appendBubble("assistant");
-    assistantBubble.body.innerHTML = '<span class="agent-thinking">思考中…</span>';
+    assistantBubble.body.innerHTML = `<span class="agent-thinking">${imageDataUrl ? "正在识图并分析…" : "思考中…"}</span>`;
 
     busy = true;
     sendBtn.textContent = "停止";
@@ -335,6 +366,7 @@ export function mountAgentDrawer(toggleButton: HTMLButtonElement | null, bridge:
 
   toggleButton.addEventListener("click", () => setOpen(!open));
   closeBtn.addEventListener("click", () => setOpen(false));
+  visionBtn.addEventListener("click", () => void submit(true));
   clearBtn.addEventListener("click", () => {
     if (abortController) abortController.abort();
     history.length = 0;

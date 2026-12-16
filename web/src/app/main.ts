@@ -4254,4 +4254,29 @@ mountAgentDrawer(document.getElementById("agent-toggle") as HTMLButtonElement | 
       }
     }
   },
+  captureSnapshot() {
+    return new Promise<string | null>((resolve) => {
+      const done = () => {
+        try {
+          const src = map.getCanvas();
+          const maxW = 1024;
+          const scale = src.width > maxW ? maxW / src.width : 1;
+          const out = document.createElement("canvas");
+          out.width = Math.max(1, Math.round(src.width * scale));
+          out.height = Math.max(1, Math.round(src.height * scale));
+          const ctx = out.getContext("2d");
+          if (!ctx) {
+            resolve(null);
+            return;
+          }
+          ctx.drawImage(src, 0, 0, out.width, out.height);
+          resolve(out.toDataURL("image/jpeg", 0.82));
+        } catch {
+          resolve(null);
+        }
+      };
+      map.once("render", done);
+      map.triggerRepaint();
+    });
+  },
 });

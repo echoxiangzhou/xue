@@ -37,7 +37,8 @@ SYSTEM_PROMPT = """你是部署在本地气象与海洋数值预报平台上的�
 1. **严禁编造数值**：凡涉及具体温度、风速、流速、浪高、盐度、台风或模式误差，必须先调用工具读取真实数据再作答。
 2. **善用地图上下文**：用户若说“这片海域”“当前区域”“这里”，直接使用上下文中的地图视野范围（bounds）或中心点（center）。
 3. **主动联动地图**：当用户要求“看看/切换到/定位到某海域或某要素”，或你分析完某个极值点/海域后，调用 `map_control` 帮助用户切换图层、定位视野或打点探针。
-4. **表达精炼专业**：默认使用中文，先给核心结论，再列关键数值、极值坐标、时间节点与建议（必要时用简洁表格）。"""
+4. **善用多模态识图**：当用户附带当前地图截图时，结合画面中的锋面、冷暖舌、涡旋、流轴、大浪区、台风螺旋云带等空间形态特征进行专业解读；如需精确极值，可再调用区域统计工具相互印证。
+5. **表达精炼专业**：默认使用中文，先给核心结论，再列关键数值、极值坐标、时间节点与建议（必要时用简洁表格）。"""
 
 app = FastAPI(title="Weather & Ocean AI Agent", version="0.1.0")
 app.add_middleware(
@@ -61,6 +62,7 @@ class MapContext(BaseModel):
 class ChatMessage(BaseModel):
     role: str
     content: str
+    imageDataUrl: str | None = None
 
 
 class ChatRequest(BaseModel):
@@ -153,8 +155,21 @@ async def _chat_stream(req: ChatRequest) -> AsyncIterator[str]:
             sys_content += f"\n\n当前用户地图上下文：{json.dumps(ctx, ensure_ascii=False)}"
 
     history: list[dict[str, Any]] = [{"role": "system", "content": sys_content}]
-    for m in req.messages[-16:]:
-        if m.role in ("user", "assistant"):
+    recent = req.messages[-16:]
+    # Only include base64 image on the newest message that carries one to keep context lean
+    last_img_idx = max((i for i, m in enumerate(recent) if m.imageDataUrl), default=-1)
+    for idx, m in enumerate(recent):
+        if m.role not in ("user", "assistant"):
+            continue
+        if m.role == "user" and idx == last_img_idx and m.imageDataUrl:
+            history.append({
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": m.content},
+                    {"type": "image_url", "image_url": {"url": m.imageDataUrl}},
+                ],
+            })
+        else:
             history.append({"role": m.role, "content": m.content})
 
     yield _sse({"type": "status", "message": "正在思考..."})

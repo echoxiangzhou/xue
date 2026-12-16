@@ -299,3 +299,68 @@
 .agent-send:hover {
   background: #1d4ed8;
 }
+
+.agent-table-wrap {
+  overflow-x: auto;
+  margin: 6px 0;
+}
+
+.agent-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.agent-table th,
+.agent-table td {
+  padding: 5px 8px;
+  border: var(--hair, 1px) solid var(--line, rgba(127, 127, 127, 0.25));
+  text-align: left;
+  white-space: nowrap;
+}
+
+.agent-table th {
+  font-weight: 600;
+  background: rgba(127, 127, 127, 0.12);
+}
+
+.agent-vision-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 40px;
+  min-width: 44px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: var(--hair, 1px) solid var(--line, rgba(127, 127, 127, 0.28));
+  background: rgba(127, 127, 127, 0.1);
+  color: var(--text);
+  font-size: 10.5px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.agent-vision-btn:hover {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: #38bdf8;
+}
+
+.agent-vision-btn:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.agent-thumb {
+  display: block;
+  width: 100%;
+  max-width: 260px;
+  max-height: 150px;
+  object-fit: cover;
+  border-radius: 6px;
+  margin-bottom: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
