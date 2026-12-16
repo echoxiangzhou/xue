@@ -998,4 +998,8 @@ export const zhHant: Record<MessageKey, string> = {
   datasetSearchPlaceholder: "搜尋名稱或資料代碼",
   datasetSearchEmpty: "沒有符合的資料集",
   datasetSheetClose: "關閉",
+  depthCaption: "深度",
+  varLabelThetaoDepth: "{depth} 公尺海水溫度",
+  varLabelSoDepth: "{depth} 公尺海水鹽度",
+  varLabelCurrentDepth: "{depth} 公尺海流",
 };

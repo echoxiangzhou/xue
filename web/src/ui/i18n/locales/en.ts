@@ -1575,6 +1575,10 @@ export const en = {
   datasetSearchPlaceholder: "Search by name or code",
   datasetSearchEmpty: "No matching dataset",
   datasetSheetClose: "Close",
+  depthCaption: "Depth",
+  varLabelThetaoDepth: "Sea water temperature at {depth} m",
+  varLabelSoDepth: "Sea water salinity at {depth} m",
+  varLabelCurrentDepth: "Ocean current at {depth} m",
 } as const;
 
 /** Every key the UI can ask for. Each locale module is typed against this,

@@ -496,3 +496,47 @@
 .gauge-peak-note {
   color: var(--muted);
 }
+
+.probe-depth {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0 4px;
+  border-top: var(--hair) solid var(--line);
+}
+
+.probe-depth[hidden] {
+  display: none;
+}
+
+.probe-depth-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-ui);
+  font-size: var(--fs-1);
+}
+
+.probe-depth-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.probe-depth-progress {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.probe-depth-chart {
+  display: block;
+  width: 100%;
+}
+
+.probe-depth-stats {
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--fs-1);
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}

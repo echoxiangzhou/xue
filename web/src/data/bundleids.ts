@@ -5,6 +5,7 @@
  */
 
 import type { BundleEnsemble } from "./bundlemetadata";
+import { OCEAN_DEPTH_BUNDLE_IDS } from "./oceandepth";
 import { REGISTRY } from "./registry";
 
 export type ForecastVariableId = "tmp2m" | "prate";
@@ -291,6 +292,7 @@ export const KNOWN_BUNDLE_IDS: readonly KnownBundleId[] = [
   "zos",
   "sss",
   "mld",
+  ...(OCEAN_DEPTH_BUNDLE_IDS as readonly KnownBundleId[]),
   ...SURFACE_DIAGNOSTIC_IDS,
   ...OCEAN_IDS,
   ...SOIL_IDS,

@@ -10,7 +10,7 @@ import type { ViewState } from "../../app/viewstate";
 import { domainContains, type LambertDomain, lambertCone } from "../../data/domain";
 import { geoGrid } from "../../data/gridmap";
 import { identifyBundle } from "../../data/identity";
-import { disrpClassLabelKey } from "../../data/levels";
+import { disrpClassLabelKey, familyLevels, familyOf } from "../../data/levels";
 import {
   axisUnitSeconds,
   type BundleMetadata,
@@ -19,6 +19,7 @@ import {
   frameOffsets,
   hasBundle,
 } from "../../data/manifest";
+import { isOceanDepthFamily, type OceanDepthFamily, oceanDepthMetres, oceanDepthOfBundle } from "../../data/oceandepth";
 import { parseFrameCacheKey } from "../../data/sessionkeys";
 import { statisticNote } from "../../data/statistics";
 import { askingOf, type ColumnSource, readingFrom } from "../../decode/columnsource";
@@ -101,6 +102,7 @@ import {
   seriesTotals,
   windowCode,
 } from "../totals/accumulation";
+import { createDepthProfileSection } from "./depthprofile";
 import {
   alignSeries,
   type DayMark,
@@ -402,6 +404,7 @@ export function createProbePanel(deps: ProbePanelDeps) {
    * (`products/river/gauge.ts`); shown only while a gauge's mark opened the pin. */
   const gaugeSection = createGaugeSection(() => scheduleProbeRender());
   const observationSection = createObservationSection();
+  const depthProfile = createDepthProfileSection();
   const probePanel = buildProbePanel();
   probeLayout = createProbeLayout({
     map,
@@ -593,7 +596,7 @@ export function createProbePanel(deps: ProbePanelDeps) {
     rows.append(rowList, rowsChart);
     // The sounding section is the last thing in the panel: the rows are the
     // point's own forecast, and the ascent beside it is context under them.
-    root.append(head, rows, gaugeSection.root, observationSection.root, soundingSection.root);
+    root.append(head, rows, depthProfile.root, gaugeSection.root, observationSection.root, soundingSection.root);
     timelinePanel.parentElement!.insertBefore(root, timelinePanel);
     return {
       root,
@@ -937,6 +940,8 @@ export function createProbePanel(deps: ProbePanelDeps) {
     // The terrain-correction pair, once the pin is known to stand above the
     // model ground: below it the terrain row needs nothing but the heights.
     if (probeWantsColumn()) ids.push(...terrainColumnIds());
+    const depth = depthProfileFamily();
+    if (depth) ids.push(...depth.levels);
     if (deps.page.manifest && soundingSection.isOpen()) {
       const published = deps.page.manifest.bundles.map((entry) => entry.variable);
       if (soundingSection.wantsColumn()) {
@@ -1406,6 +1411,7 @@ export function createProbePanel(deps: ProbePanelDeps) {
       renderCompared(null, null, null);
       renderProbeAirportChip();
       renderProbeObservations();
+      depthProfile.render(null);
       soundingSection.render();
       return;
     }
@@ -1494,6 +1500,7 @@ export function createProbePanel(deps: ProbePanelDeps) {
     renderProbeRows(series, index, compared?.values ?? null);
     renderProbeGauge(series, index);
     renderProbeObservations();
+    renderDepthProfile(series, index);
     // The ascent under the rows: its own time, never the playhead's, but the
     // model column laid over it comes from the series just read.
     soundingSection.render();
@@ -1616,6 +1623,43 @@ export function createProbePanel(deps: ProbePanelDeps) {
       firstLead: leads[0]!,
       lastLead: leads[leads.length - 1]!,
     };
+  }
+
+  function depthProfileFamily(): { family: OceanDepthFamily; levels: string[] } | null {
+    const run = deps.page.manifest;
+    const session = deps.page.activeSession;
+    if (!run || !session) return null;
+    const family = familyOf(session.id);
+    if (!isOceanDepthFamily(family)) return null;
+    const levels = familyLevels(family, (id) => hasBundle(run, id)).filter((id) => hasBundle(run, id));
+    return levels.length < 2 ? null : { family, levels };
+  }
+
+  function renderDepthProfile(series: ProbeSeries, index: number): void {
+    const depth = depthProfileFamily();
+    const session = deps.page.activeSession;
+    const lead = frameLeads()[index];
+    if (!depth || !session || lead === undefined || !series.cellFor(session.metadata)) {
+      depthProfile.render(null);
+      return;
+    }
+    const variable = session.variable;
+    const points = depth.levels.map((id) => {
+      const metres = oceanDepthMetres(depth.family, oceanDepthOfBundle(id)?.index ?? 1);
+      const level = pointSession(id);
+      if (!level || !series.cellFor(level.metadata)) return { metres, value: undefined };
+      const offset = sessionOffsetForLead(level, lead);
+      if (offset === null) return { metres, value: null };
+      const raw = probeSeriesValues(series, probeVariables(level), [offset])[0];
+      return { metres, value: typeof raw === "number" ? variableDisplayValue(variable, raw) : raw };
+    });
+    depthProfile.render({
+      title: `${variableUi(session).code.split(" ")[0]} · ${t("depthCaption")}`,
+      unit: variableDisplayUnit(variable),
+      points,
+      activeMetres: oceanDepthMetres(depth.family, oceanDepthOfBundle(session.id)?.index ?? 1),
+      format: (value) => formatProbeValue(variable, value),
+    });
   }
 
   /** One bundle's series at the pinned point on the *primary* axis: a lead

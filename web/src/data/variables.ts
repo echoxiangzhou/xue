@@ -50,6 +50,15 @@ import {
   registeredLevels,
 } from "./manifest";
 import {
+  formatOceanDepth,
+  OCEAN_DEPTH_FAMILIES,
+  OCEAN_DEPTH_KINDS,
+  type OceanDepthFamily,
+  oceanDepthBundleId,
+  oceanDepthIndices,
+  oceanDepthMetres,
+} from "./oceandepth";
+import {
   PRESSURE_BUNDLE_IDS,
   PRESSURE_LEVELS,
   type PressureBundleId,
@@ -347,6 +356,57 @@ function isobaric(entry: IsobaricEntry): VariableSpec[] {
       meteogramCode: null,
       showcaseCode: `${entry.showcaseWord} ${level}MB`,
     };
+  });
+}
+
+const OCEAN_DEPTH_ROW_TEXT: Readonly<
+  Record<OceanDepthFamily, { word: string; title: string; buffer: string; labelKey: MessageKey }>
+> = {
+  seatemp: {
+    word: "TEMP",
+    title: "Sea Water Temperature",
+    buffer: "Temperature buffer",
+    labelKey: "varLabelThetaoDepth",
+  },
+  seasalt: { word: "SALT", title: "Sea Water Salinity", buffer: "Salinity buffer", labelKey: "varLabelSoDepth" },
+  seacur: { word: "CURRENT", title: "Ocean Currents", buffer: "Current buffer", labelKey: "varLabelCurrentDepth" },
+};
+
+function oceanDepthRows(): VariableSpec[] {
+  return OCEAN_DEPTH_FAMILIES.flatMap((family) => {
+    const kind = OCEAN_DEPTH_KINDS[family];
+    const text = OCEAN_DEPTH_ROW_TEXT[family];
+    return oceanDepthIndices(family)
+      .filter((index) => index > 1)
+      .map((index): VariableSpec => {
+        const depth = formatOceanDepth(oceanDepthMetres(family, index));
+        const vector = family === "seacur";
+        const identity: VariableIdentity = { family: kind.chart, level: index, vector };
+        const code = `${text.word} ${depth}M`;
+        return {
+          id: oceanDepthBundleId(family, index) as KnownBundleId,
+          chart: kind.chart,
+          level: index as PressureLevel,
+          vector,
+          statistic: null,
+          family,
+          floorIsNoData: !vector,
+          sampling: "smooth",
+          group: "ocean",
+          code,
+          title: [text.title, `${depth} m`],
+          bufferTitle: text.buffer,
+          label: () => t(text.labelKey, { depth }),
+          legend: () => isobaricLegend(identity) ?? [],
+          legendGradient: "palette",
+          legendKey: null,
+          ground: "slate",
+          urlName: oceanDepthBundleId(family, index),
+          urlAliases: [],
+          meteogramCode: null,
+          showcaseCode: code,
+        };
+      });
   });
 }
 
@@ -1134,6 +1194,7 @@ function buildSpecs(): readonly VariableSpec[] {
     surface({
       id: "sst",
       chart: "sst",
+      family: "seatemp",
       group: "ocean",
       code: "SST SFC",
       title: ["Sea Surface", "Temperature"],
@@ -1148,6 +1209,7 @@ function buildSpecs(): readonly VariableSpec[] {
       id: "current",
       chart: "current",
       vector: true,
+      family: "seacur",
       group: "ocean",
       code: "CURRENT SFC",
       title: ["Ocean", "Currents"],
@@ -1174,6 +1236,7 @@ function buildSpecs(): readonly VariableSpec[] {
     surface({
       id: "sss",
       chart: "sss",
+      family: "seasalt",
       group: "ocean",
       code: "SSS SFC",
       title: ["Sea Surface", "Salinity"],
@@ -1197,6 +1260,7 @@ function buildSpecs(): readonly VariableSpec[] {
       urlAliases: ["mlotst"],
       showcaseCode: "MLD",
     }),
+    ...oceanDepthRows(),
     surface({
       id: "icec",
       chart: "icec",

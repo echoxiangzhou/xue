@@ -10,6 +10,13 @@ import {
   registeredLevels,
   STRATOSPHERE_LEVELS,
 } from "./manifest";
+import {
+  formatOceanDepth,
+  type OceanDepthFamily,
+  oceanDepthBundleId,
+  oceanDepthIndices,
+  oceanDepthMetres,
+} from "./oceandepth";
 import { type PRESSURE_BUNDLE_IDS, pressureLabel } from "./pressure";
 
 // The chart knowledge per chart family is charts.ts's; the shell reads it
@@ -112,6 +119,9 @@ export type IsobaricFamily =
   | "smoke"
   | "tsoil"
   | "soilw"
+  | "seatemp"
+  | "seasalt"
+  | "seacur"
   | "pop";
 
 export const ISOBARIC_FAMILIES: readonly IsobaricFamily[] = [
@@ -133,6 +143,9 @@ export const ISOBARIC_FAMILIES: readonly IsobaricFamily[] = [
   "smoke",
   "tsoil",
   "soilw",
+  "seatemp",
+  "seasalt",
+  "seacur",
   "pop",
 ];
 
@@ -400,7 +413,31 @@ export const FAMILIES: Record<IsobaricFamily, FamilyInfo> = {
     label: (id) => probabilityLabel(id),
     levels: probabilityLevels(),
   },
+  seatemp: oceanDepthFamily("seatemp", "scalar", "TEMP", "varLabelSst"),
+  seasalt: oceanDepthFamily("seasalt", "scalar", "SALT", "varLabelSss"),
+  seacur: oceanDepthFamily("seacur", "vector", "CURRENT", "varLabelCurrent"),
 };
+
+function oceanDepthFamily(
+  family: OceanDepthFamily,
+  kind: "scalar" | "vector",
+  code: string,
+  glossKey: MessageKey,
+): FamilyInfo {
+  return {
+    id: family,
+    kind,
+    surface: oceanDepthBundleId(family, 1),
+    code,
+    surfaceCode: "SFC",
+    captionKey: "depthCaption",
+    glossKey,
+    levels: oceanDepthIndices(family).map((index) => ({
+      id: oceanDepthBundleId(family, index),
+      code: index === 1 ? "SFC" : `${formatOceanDepth(oceanDepthMetres(family, index))}M`,
+    })),
+  };
+}
 
 /** The probability fields, one per threshold, lowest first, each labelled
  * by its threshold (">10"): the registry's bundles whose `ensemble` block
@@ -724,6 +761,9 @@ export function isobaricCode(id: ForecastBundleId): string {
     smoke: "SMOKE",
     tsoil: "TSOIL",
     soilw: "SOILW",
+    seatemp: "TEMP",
+    seasalt: "SALT",
+    seacur: "CURRENT",
     pop: "PROB",
   }[family];
   return `${word} ${level}MB`;

@@ -22,6 +22,7 @@ import {
   hasBundle,
   modelDefaultVariable,
 } from "../data/manifest";
+import { isOceanDepthFamily } from "../data/oceandepth";
 import { isPressureBundle, PRESSURE_BUNDLE_IDS, type PressureBundleId } from "../data/pressure";
 import { statisticNote } from "../data/statistics";
 import { type StatisticMember, statisticMembers } from "../data/variables";
@@ -41,6 +42,7 @@ import type { ViewComposition, ViewState } from "./viewstate";
 
 /** What the row reads off the page, at call time. */
 export interface LevelRowDeps {
+  readonly onRender?: () => void;
   readonly accumulationOn: (session?: VariableSession | null) => TotalOn | null;
   readonly activateComposition: (
     next: ViewComposition,
@@ -108,7 +110,7 @@ export function createLevelRow(deps: LevelRowDeps) {
     const groups: LevelGroup[] = [];
     const fill = deps.view.field;
     const fillFamily = fill === null || deps.fireField() !== null ? null : familyOf(fill);
-    if (fill !== null && fillFamily !== null) {
+    if (fill !== null && fillFamily !== null && !isOceanDepthFamily(fillFamily)) {
       // The row answers one question — which surface — so a family's
       // variants (sea ice cover and thickness) are not on it; the field
       // sheet lists those.
@@ -395,6 +397,7 @@ export function createLevelRow(deps: LevelRowDeps) {
       }
     }
     syncLevelRowFade();
+    deps.onRender?.();
   }
 
   function pressedLevelButtons(): HTMLButtonElement[] {

@@ -42,6 +42,11 @@ export type MeteogramRowId =
   | "particulate"
   | "aod"
   | "discharge"
+  | "seatemp"
+  | "salinity"
+  | "sealevel"
+  | "current"
+  | "mixedlayer"
   | "taf";
 
 /** How a row draws its series: traces, bars from a baseline, or one shaded
@@ -105,6 +110,11 @@ const ROW_TEMPLATES: readonly RowTemplate[] = [
   // The river run's row: the discharge at the cell as a hydrograph, from
   // zero so a rise reads against the dry bed.
   { id: "discharge", kind: "line", bundles: ["dis06"], range: null, baseline: 0 },
+  { id: "seatemp", kind: "line", bundles: ["sst"], range: null, baseline: null },
+  { id: "salinity", kind: "line", bundles: ["sss"], range: null, baseline: null },
+  { id: "sealevel", kind: "line", bundles: ["zos"], range: null, baseline: null },
+  { id: "current", kind: "line", bundles: ["current"], range: null, baseline: 0 },
+  { id: "mixedlayer", kind: "line", bundles: ["mld"], range: null, baseline: 0 },
 ];
 
 /** Every bundle any row could read; what a pinned point opens sessions for

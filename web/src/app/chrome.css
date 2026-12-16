@@ -1647,3 +1647,114 @@ html[lang="ja"] .rail-glyph {
   padding-top: 4px;
   font-size: var(--fs-1);
 }
+
+.depth-slider {
+  position: absolute;
+  right: 76px;
+  bottom: calc(26px + var(--capsule-height, 90px));
+  z-index: 2;
+  display: flex;
+  width: 86px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 10px 12px 12px;
+  border: var(--hair) solid var(--line);
+  border-radius: var(--r-l);
+  background: var(--surface);
+  backdrop-filter: blur(12px);
+  font-family: var(--font-ui);
+  user-select: none;
+}
+
+.depth-slider[hidden] {
+  display: none;
+}
+
+.depth-slider-caption {
+  color: var(--muted);
+  font-size: var(--fs-1);
+}
+
+.depth-slider-readout {
+  color: var(--text);
+  font-size: var(--fs-2);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.depth-slider-body {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 220px;
+  margin-top: 6px;
+  justify-content: flex-end;
+}
+
+.depth-slider-track {
+  position: relative;
+  width: 6px;
+  height: 100%;
+  margin-right: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.depth-slider-track:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+.depth-slider-fill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  border-radius: 3px;
+  background: var(--text);
+  opacity: 0.35;
+}
+
+.depth-slider-thumb {
+  position: absolute;
+  left: 50%;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--bg);
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: var(--lift-small);
+  transform: translate(-50%, -50%);
+}
+
+.depth-slider-ticks {
+  position: absolute;
+  top: 0;
+  right: 22px;
+  height: 100%;
+  pointer-events: none;
+}
+
+.depth-slider-tick {
+  position: absolute;
+  right: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  transform: translateY(-50%);
+}
+
+@media (max-width: 720px) {
+  .depth-slider {
+    right: 72px;
+  }
+
+  .depth-slider-body {
+    height: 150px;
+  }
+}

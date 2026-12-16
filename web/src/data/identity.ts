@@ -7,6 +7,7 @@ import type {
   BundleVariable,
   KnownBundleId,
 } from "./manifest";
+import { oceanDepthIndexForParameter } from "./oceandepth";
 import { REGISTRY } from "./registry";
 import { chartsAsQuantity, SPREAD_FAMILIES, SPREAD_KEY, statisticKey, statisticProbability } from "./statistics";
 import { isobaricChartFamily, specForIdentity, variableSpec } from "./variables";
@@ -94,6 +95,8 @@ export type ChartFamily =
   | "fzlvl"
   | "tmpsfc"
   | "sst"
+  | "thetao"
+  | "so"
   | "current"
   | "zos"
   | "sss"
@@ -160,6 +163,8 @@ export interface VariableIdentity {
    * differ only here are different fields. */
   statistic?: string;
 }
+
+const OCEAN_DEPTH_SURFACE = 160;
 
 function scalar(family: ChartFamily, level: number | null): VariableIdentity {
   return { family, level, vector: false };
@@ -370,6 +375,12 @@ export function identityForParameter(
   }
   if (isOnSurfaceOf(parameter, "icec")) return scalar("icec", null);
   if (isOnSurfaceOf(parameter, "sst")) return scalar("sst", null);
+  if (surface === OCEAN_DEPTH_SURFACE) {
+    const temperature = oceanDepthIndexForParameter(parameter, "seatemp");
+    if (temperature !== null) return scalar("thetao", temperature);
+    const salinity = oceanDepthIndexForParameter(parameter, "seasalt");
+    if (salinity !== null) return scalar("so", salinity);
+  }
   if (isOnSurfaceOf(parameter, "zos")) return scalar("zos", null);
   if (isOnSurfaceOf(parameter, "sss")) return scalar("sss", null);
   if (isOnSurfaceOf(parameter, "mld")) return scalar("mld", null);
@@ -535,6 +546,10 @@ export function identityForParameterPair(u: BundleParameter, v: BundleParameter)
       if (value === 80) return vector("wind80m", null);
       if (value === 100) return vector("wind100m", null);
       return null;
+    }
+    if (pair.family === "current" && u.typeOfFirstFixedSurface === OCEAN_DEPTH_SURFACE) {
+      const index = oceanDepthIndexForParameter(u, "seacur");
+      return index === null ? null : vector("current", index);
     }
     if (pair.family === "wave" || pair.family === "windwave" || pair.family === "current") {
       return u.typeOfFirstFixedSurface === 1 ? vector(pair.family, null) : null;

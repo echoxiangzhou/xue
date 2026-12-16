@@ -1028,4 +1028,8 @@ export const es: Record<MessageKey, string> = {
   datasetSearchPlaceholder: "Buscar por nombre o código",
   datasetSearchEmpty: "Ningún conjunto de datos coincide",
   datasetSheetClose: "Cerrar",
+  depthCaption: "Profundidad",
+  varLabelThetaoDepth: "Temperatura del agua a {depth} m",
+  varLabelSoDepth: "Salinidad a {depth} m",
+  varLabelCurrentDepth: "Corriente a {depth} m",
 };

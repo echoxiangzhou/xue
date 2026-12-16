@@ -176,6 +176,7 @@ import {
 } from "./sessions";
 import { mountSettingsSheet } from "./settingssheet";
 import { createDatasetSearch } from "./datasetsearch";
+import { createDepthSlider } from "./depthslider";
 import { createSourceBar } from "./sourcebar";
 import { createStats } from "./stats";
 import { createTimelineView } from "./timelineview";
@@ -2341,7 +2342,9 @@ const {
 
 /** The level row (`levelrow.ts`): the composition's surfaces, statistics,
  * the setup's flow, the thickness switch and the precipitation's totals. */
+const depthSlider = createDepthSlider({ page, view, activateComposition: (next) => activateComposition(next) });
 const levelRowControl = createLevelRow({
+  onRender: () => depthSlider.sync(),
   page,
   view,
   levelRow,

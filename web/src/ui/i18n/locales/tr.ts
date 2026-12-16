@@ -1026,4 +1026,8 @@ export const tr: Record<MessageKey, string> = {
   datasetSearchPlaceholder: "Ada veya koda göre ara",
   datasetSearchEmpty: "Eşleşen veri kümesi yok",
   datasetSheetClose: "Kapat",
+  depthCaption: "Derinlik",
+  varLabelThetaoDepth: "{depth} m'de deniz suyu sıcaklığı",
+  varLabelSoDepth: "{depth} m'de tuzluluk",
+  varLabelCurrentDepth: "{depth} m'de akıntı",
 };

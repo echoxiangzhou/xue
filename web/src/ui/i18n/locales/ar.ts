@@ -1012,4 +1012,8 @@ export const ar: Record<MessageKey, string> = {
   datasetSearchPlaceholder: "ابحث بالاسم أو الرمز",
   datasetSearchEmpty: "لا توجد مجموعة بيانات مطابقة",
   datasetSheetClose: "إغلاق",
+  depthCaption: "العمق",
+  varLabelThetaoDepth: "حرارة مياه البحر على عمق {depth} م",
+  varLabelSoDepth: "ملوحة مياه البحر على عمق {depth} م",
+  varLabelCurrentDepth: "التيار البحري على عمق {depth} م",
 };

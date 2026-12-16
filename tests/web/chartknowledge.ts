@@ -128,6 +128,8 @@ export const CHART_FAMILIES = [
   "soilw3",
   "soilw4",
   "sst",
+  "thetao",
+  "so",
   "current",
   "zos",
   "sss",

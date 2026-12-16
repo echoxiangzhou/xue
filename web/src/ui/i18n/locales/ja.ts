@@ -1013,4 +1013,8 @@ export const ja: Record<MessageKey, string> = {
   datasetSearchPlaceholder: "名前またはコードで検索",
   datasetSearchEmpty: "該当するデータセットがありません",
   datasetSheetClose: "閉じる",
+  depthCaption: "深度",
+  varLabelThetaoDepth: "水深 {depth} m の水温",
+  varLabelSoDepth: "水深 {depth} m の塩分",
+  varLabelCurrentDepth: "水深 {depth} m の海流",
 };

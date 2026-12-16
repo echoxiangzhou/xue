@@ -1016,4 +1016,8 @@ export const ko: Record<MessageKey, string> = {
   datasetSearchPlaceholder: "이름 또는 코드로 검색",
   datasetSearchEmpty: "일치하는 데이터 세트가 없습니다",
   datasetSheetClose: "닫기",
+  depthCaption: "수심",
+  varLabelThetaoDepth: "수심 {depth} m 수온",
+  varLabelSoDepth: "수심 {depth} m 염분",
+  varLabelCurrentDepth: "수심 {depth} m 해류",
 };

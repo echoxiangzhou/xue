@@ -1019,4 +1019,8 @@ export const ne: Record<MessageKey, string> = {
   datasetSearchPlaceholder: "नाम वा कोडले खोज्नुहोस्",
   datasetSearchEmpty: "मिल्ने डेटासेट छैन",
   datasetSheetClose: "बन्द गर्नुहोस्",
+  depthCaption: "गहिराइ",
+  varLabelThetaoDepth: "{depth} मिटरमा समुद्री पानीको तापक्रम",
+  varLabelSoDepth: "{depth} मिटरमा लवणता",
+  varLabelCurrentDepth: "{depth} मिटरमा समुद्री धारा",
 };

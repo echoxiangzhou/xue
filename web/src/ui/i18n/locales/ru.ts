@@ -1025,4 +1025,8 @@ export const ru: Record<MessageKey, string> = {
   datasetSearchPlaceholder: "Поиск по названию или коду",
   datasetSearchEmpty: "Подходящих наборов данных нет",
   datasetSheetClose: "Закрыть",
+  depthCaption: "Глубина",
+  varLabelThetaoDepth: "Температура воды на глубине {depth} м",
+  varLabelSoDepth: "Солёность на глубине {depth} м",
+  varLabelCurrentDepth: "Течение на глубине {depth} м",
 };

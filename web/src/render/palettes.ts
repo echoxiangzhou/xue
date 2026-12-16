@@ -26,6 +26,7 @@ import {
   WAVE_PERIOD_CHART_MAX,
 } from "../data/levels";
 import type { BundleVariable, LinearQuantization, LogQuantization } from "../data/manifest";
+import { oceanDepthMetres, oceanSalinityDomain, oceanTemperatureDomain } from "../data/oceandepth";
 import type { Sampling } from "../data/variables";
 
 /**
@@ -1208,6 +1209,10 @@ const RAMPS: Readonly<Record<ChartRamp, RampStops>> = {
   iceCover: () => ICE_COVER_STOPS,
   iceThickness: () => ICE_THICKNESS_STOPS,
   oceanSst: () => OCEAN_SST_STOPS,
+  oceanDepthTemperature: (level) =>
+    remapStops(OCEAN_SST_STOPS, [-2, 34], oceanTemperatureDomain(oceanDepthMetres("seatemp", level ?? 1))),
+  oceanDepthSalinity: (level) =>
+    remapStops(OCEAN_SSS_STOPS, [28, 40], oceanSalinityDomain(oceanDepthMetres("seasalt", level ?? 1))),
   oceanZos: () => OCEAN_ZOS_STOPS,
   oceanSss: () => OCEAN_SSS_STOPS,
   oceanMld: () => OCEAN_MLD_STOPS,

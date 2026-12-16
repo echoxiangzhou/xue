@@ -9,6 +9,13 @@ import {
   RELV_LEVELS,
   registeredLevels,
 } from "./manifest";
+import {
+  type OceanDepthFamily,
+  oceanCurrentCeiling,
+  oceanDepthMetres,
+  oceanSalinityDomain,
+  oceanTemperatureDomain,
+} from "./oceandepth";
 
 /**
  * The chart knowledge of each chart family (identity.ts `ChartFamily`):
@@ -429,6 +436,7 @@ const APPARENT_CHART_RANGE: readonly [number, number] = [-50, 50];
  * height's own chart ceiling. Keyed by the pair the field *is*; a surface
  * with no registered ceiling takes the 10 m one. */
 export function vectorMaxMagnitude(family: ChartFamily, level: number | null): number {
+  if (family === "current" && level !== null) return oceanCurrentCeiling(oceanDepthMetres("seacur", level));
   const fixed = chartRow(family)?.magnitude;
   if (fixed !== undefined) return fixed;
   if (!isRegisteredLevelOf(family, level)) return 40;
@@ -540,6 +548,8 @@ export type ChartRamp =
   | "soilTemperature"
   | "soilMoisture"
   | "oceanSst"
+  | "oceanDepthTemperature"
+  | "oceanDepthSalinity"
   | "oceanZos"
   | "oceanSss"
   | "oceanMld";
@@ -576,6 +586,25 @@ const NO_LEGEND: Spans = { range: () => null, ticks: () => null };
 /** One span on every surface, ticked at `step`. */
 function spans(range: readonly [number, number], step: number): Spans {
   return { range: () => range, ticks: () => rangeLegend(range, step) };
+}
+
+function depthTickStep(range: readonly [number, number]): number {
+  const span = range[1] - range[0];
+  if (span >= 20) return 2;
+  if (span >= 8) return 1;
+  if (span >= 3) return 0.5;
+  return 0.1;
+}
+
+function depthSpans(family: OceanDepthFamily, domain: (metres: number) => readonly [number, number]): Spans {
+  const range = (level: number | null) => (level === null ? null : domain(oceanDepthMetres(family, level)));
+  return {
+    range,
+    ticks: (level) => {
+      const span = range(level);
+      return span ? rangeLegend(span, depthTickStep(span)) : null;
+    },
+  };
 }
 
 /** A logarithmic chart: the span to its ceiling, ticked where the colours
@@ -694,6 +723,8 @@ export const CHARTS: Readonly<Record<ChartFamily, ChartRow>> = {
     ticks: () => rangeLegend(temperaturePaletteDomain(null), 10),
   },
   sst: { ramp: "oceanSst", ...spans([-2, 34], 6) },
+  thetao: { ramp: "oceanDepthTemperature", ...depthSpans("seatemp", oceanTemperatureDomain) },
+  so: { ramp: "oceanDepthSalinity", ...depthSpans("seasalt", oceanSalinityDomain) },
   current: { ramp: "codebook", magnitude: 2, ...NO_LEGEND },
   zos: { ramp: "oceanZos", ...spans([-1.5, 1.5], 0.5) },
   sss: { ramp: "oceanSss", ...spans([28, 40], 2) },

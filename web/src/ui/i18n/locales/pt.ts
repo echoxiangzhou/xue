@@ -1025,4 +1025,8 @@ export const pt: Record<MessageKey, string> = {
   datasetSearchPlaceholder: "Pesquisar por nome ou código",
   datasetSearchEmpty: "Nenhum conjunto de dados corresponde",
   datasetSheetClose: "Fechar",
+  depthCaption: "Profundidade",
+  varLabelThetaoDepth: "Temperatura da água a {depth} m",
+  varLabelSoDepth: "Salinidade a {depth} m",
+  varLabelCurrentDepth: "Corrente a {depth} m",
 };
