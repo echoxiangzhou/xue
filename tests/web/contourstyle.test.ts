@@ -34,6 +34,23 @@ describe("contour style", () => {
     expect(style.smoothing).toBe(contourSmoothingCells(0.1));
   });
 
+  it("draws isotherms over a sea surface temperature fill without dimming it", () => {
+    const sst = {
+      type: "linear",
+      offset: -3,
+      scale: 0.2,
+      maximumCode: 205,
+    } as unknown as BundleVariable["quantization"];
+    const identity = { family: "sst", level: null } as unknown as Parameters<typeof contourStyleFor>[1];
+    const style = contourStyleFor(variable("sst", sst), identity, false, 1 / 12)!;
+    expect(style.interval).toBe(1);
+    expect(style.emphasisInterval).toBe(5);
+    expect(style.fillAlpha).toBe(1);
+    expect(style.offset).toBe(-3);
+    expect(style.scale).toBe(0.2);
+    expect(contourStyleFor(variable("sst", sst), identity, true, 1 / 12)).toBeNull();
+  });
+
   it("has no chart for a filled field or a logarithmic codebook", () => {
     expect(contourStyleFor(variable("tmp2m", LINEAR))).toBeNull();
     const log = { type: "log", maximumCode: 255 } as unknown as BundleVariable["quantization"];

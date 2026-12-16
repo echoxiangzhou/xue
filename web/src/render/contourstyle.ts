@@ -15,6 +15,11 @@ export const CONTOUR_WIDTH = 0.6;
 
 export const CONTOUR_EMPHASIS_WIDTH = 1.2;
 
+const ISOTHERM_INTERVAL = 1;
+const ISOTHERM_EMPHASIS_INTERVAL = 5;
+const ISOTHERM_WIDTH = 0.35;
+const ISOTHERM_SMOOTHING_CELLS = 1;
+
 /** The contour settings for a variable, or null when it is a filled field.
  *
  * Which interval to draw follows the field's `(family, level)` identity;
@@ -36,6 +41,20 @@ export function contourStyleFor(
   overlay = false,
   longitudeStep = 0.25,
 ): ContourStyle | null {
+  if (identity?.family === "sst" && !overlay && variable.quantization.type === "linear") {
+    return {
+      offset: variable.quantization.offset,
+      scale: variable.quantization.scale,
+      interval: ISOTHERM_INTERVAL,
+      emphasisInterval: ISOTHERM_EMPHASIS_INTERVAL,
+      values: [],
+      lineWidth: ISOTHERM_WIDTH,
+      emphasisWidth: CONTOUR_WIDTH,
+      lineColor: [0.06, 0.08, 0.12, 0.5],
+      fillAlpha: 1,
+      smoothing: ISOTHERM_SMOOTHING_CELLS,
+    };
+  }
   const level = pressureLevelForIdentity(identity);
   if (!level || variable.quantization.type !== "linear") return null;
   const smoothing = contourSmoothingCells(longitudeStep);
