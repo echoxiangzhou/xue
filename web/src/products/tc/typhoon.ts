@@ -14,6 +14,7 @@ import {
   MP4_MAX_FRAMES,
   mp4FileName,
 } from "../../features/export/mp4export";
+import { type BasemapStyle, withChinaSovereignty } from "../../map/basemap";
 import { CoordinateGrid, quietGridInk } from "../../map/grid/gridlayer";
 import { grid, onMapPrefsChange } from "../../map/mapprefs";
 import { guardContextLoss } from "../../render/glguard";
@@ -233,8 +234,10 @@ function basemapStyle(): StyleSpecification {
         attribution: "Protomaps © OpenStreetMap contributors",
       },
     },
-    layers: basemapLayers("protomaps", namedFlavor(flavorName), { lang: basemapLang }).filter(
-      (layer) => layer.id !== "landcover" && layer.id !== "buildings",
+    layers: withChinaSovereignty(
+      basemapLayers("protomaps", namedFlavor(flavorName), { lang: basemapLang }).filter(
+        (layer) => layer.id !== "landcover" && layer.id !== "buildings",
+      ) as BasemapStyle["layers"],
     ),
   };
 }

@@ -299,7 +299,11 @@ export function buildBasemapStyle(): BasemapStyle {
           withCoastline(
             withHillshade(
               quietedUnderData(
-                basemapLayers("protomaps", flavor, { lang: basemapLang }).filter((layer) => layer.id !== "landcover"),
+                withChinaSovereignty(
+                  basemapLayers("protomaps", flavor, { lang: basemapLang }).filter(
+                    (layer) => layer.id !== "landcover",
+                  ) as BasemapStyle["layers"],
+                ),
               ),
               hillshadePaint(darkGround),
             ),
@@ -354,6 +358,50 @@ export function withoutHiddenLayers(
  * labels — then draws on top of it, and the forecast layers insert above all
  * of those (before the coastline). Putting it lower would bury it under the
  * opaque `earth` fill; putting it higher would run it over the roads. */
+const TAIWAN_WIKIDATA = "Q865";
+
+const PEARL_RIVER_SAR = {
+  type: "Polygon" as const,
+  coordinates: [
+    [
+      [113.3, 21.9],
+      [114.6, 21.9],
+      [114.6, 22.7],
+      [113.3, 22.7],
+      [113.3, 21.9],
+    ],
+  ],
+};
+
+const TAIWAN_PROVINCE_NAME: Readonly<Record<string, string>> = {
+  "zh-Hans": "台湾省",
+  "zh-Hant": "臺灣省",
+};
+
+export function withChinaSovereignty(layers: BasemapStyle["layers"]): BasemapStyle["layers"] {
+  return layers.flatMap((layer): BasemapStyle["layers"] => {
+    if (layer.id === "places_country" && layer.type === "symbol") {
+      return [
+        { ...layer, filter: ["all", ["==", ["get", "kind"], "country"], ["!=", ["get", "wikidata"], TAIWAN_WIKIDATA]] },
+      ];
+    }
+    if (layer.id === "boundaries_country" && layer.type === "line") {
+      return [{ ...layer, filter: ["all", ["<=", ["get", "kind_detail"], 2], ["!", ["within", PEARL_RIVER_SAR]]] }];
+    }
+    if (layer.id === "places_region" && layer.type === "symbol") {
+      const name = TAIWAN_PROVINCE_NAME[basemapLang];
+      const taiwan = {
+        ...layer,
+        id: "places_taiwan",
+        filter: ["==", ["get", "wikidata"], TAIWAN_WIKIDATA],
+        layout: name === undefined ? layer.layout : { ...layer.layout, "text-field": name },
+      } as typeof layer;
+      return [layer, taiwan];
+    }
+    return [layer];
+  });
+}
+
 function withHillshade(layers: BasemapStyle["layers"], paint: HillshadePaint): BasemapStyle["layers"] {
   const hillshade: BasemapStyle["layers"][number] = {
     id: TERRAIN_LAYER,
