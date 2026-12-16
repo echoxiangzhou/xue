@@ -17,7 +17,6 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-
 from tools import TOOL_HANDLERS, TOOL_SCHEMAS, list_sources
 
 LOG = logging.getLogger("xue-agent")
@@ -162,13 +161,15 @@ async def _chat_stream(req: ChatRequest) -> AsyncIterator[str]:
         if m.role not in ("user", "assistant"):
             continue
         if m.role == "user" and idx == last_img_idx and m.imageDataUrl:
-            history.append({
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": m.content},
-                    {"type": "image_url", "image_url": {"url": m.imageDataUrl}},
-                ],
-            })
+            history.append(
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": m.content},
+                        {"type": "image_url", "image_url": {"url": m.imageDataUrl}},
+                    ],
+                }
+            )
         else:
             history.append({"role": m.role, "content": m.content})
 
@@ -178,10 +179,12 @@ async def _chat_stream(req: ChatRequest) -> AsyncIterator[str]:
         try:
             data = await _call_llm(history)
         except httpx.ConnectError:
-            yield _sse({
-                "type": "error",
-                "message": f"本地大模型推理服务尚未就绪（无法连接 {LLM_BASE_URL}）。待 Qwen4-35B 启动后即可自动恢复对话，期间数据查询工具已全部就绪。",
-            })
+            yield _sse(
+                {
+                    "type": "error",
+                    "message": f"本地大模型推理服务尚未就绪（无法连接 {LLM_BASE_URL}）。待 Qwen4-35B 启动后即可自动恢复对话，期间数据查询工具已全部就绪。",
+                }
+            )
             yield _sse({"type": "done"})
             return
         except Exception as exc:
@@ -232,13 +235,21 @@ async def _chat_stream(req: ChatRequest) -> AsyncIterator[str]:
                     except Exception as exc:
                         result = {"error": str(exc)}
 
-            yield _sse({"type": "tool_result", "name": fn_name, "ok": "error" not in (result if isinstance(result, dict) else {})})
-            history.append({
-                "role": "tool",
-                "tool_call_id": tc_id,
-                "name": fn_name,
-                "content": json.dumps(result, ensure_ascii=False),
-            })
+            yield _sse(
+                {
+                    "type": "tool_result",
+                    "name": fn_name,
+                    "ok": "error" not in (result if isinstance(result, dict) else {}),
+                }
+            )
+            history.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": tc_id,
+                    "name": fn_name,
+                    "content": json.dumps(result, ensure_ascii=False),
+                }
+            )
 
     yield _sse({"type": "delta", "content": "已达到最大工具调用轮次，请细化问题后重试。"})
     yield _sse({"type": "done"})

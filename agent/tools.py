@@ -150,7 +150,9 @@ def _decode_codes(codes: np.ndarray, quant: dict[str, Any], var_id: str) -> np.n
     return vals
 
 
-def _bundle_var_meta(group: zarr.Group, bundle_id: str, manifest: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _bundle_var_meta(
+    group: zarr.Group, bundle_id: str, manifest: dict[str, Any]
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Read xue metadata (grid, time, variables) from zarr group attrs."""
     # Consolidated Xue Zarr v3 store (xue_profile 2): per-bundle metadata in xue_bundles[bundle_id]
     xue_bundles = group.attrs.get("xue_bundles")
@@ -227,15 +229,17 @@ def list_sources() -> dict[str, Any]:
             bundles = m.get("bundles") or {}
             var_list = sorted(bundles.keys()) if isinstance(bundles, dict) else [b.get("variable") for b in bundles]
             tmeta = m.get("time") or {}
-            gridded.append({
-                "source": src_id,
-                "model": ptr.get("model"),
-                "run": ptr.get("run"),
-                "runTime": ptr.get("runTime"),
-                "frameCount": tmeta.get("frameCount"),
-                "frameStepHours": tmeta.get("frameStep"),
-                "variables": var_list,
-            })
+            gridded.append(
+                {
+                    "source": src_id,
+                    "model": ptr.get("model"),
+                    "run": ptr.get("run"),
+                    "runTime": ptr.get("runTime"),
+                    "frameCount": tmeta.get("frameCount"),
+                    "frameStepHours": tmeta.get("frameStep"),
+                    "variables": var_list,
+                }
+            )
         except Exception as exc:
             gridded.append({"source": src_id, "error": str(exc)})
 
@@ -246,10 +250,12 @@ def list_sources() -> dict[str, Any]:
             continue
         try:
             ptr = _read_json(p)
-            points.append({
-                "product": pid,
-                "updated": ptr.get("round") or ptr.get("issue") or ptr.get("updatedAt") or ptr.get("runTime"),
-            })
+            points.append(
+                {
+                    "product": pid,
+                    "updated": ptr.get("round") or ptr.get("issue") or ptr.get("updatedAt") or ptr.get("runTime"),
+                }
+            )
         except Exception as exc:
             points.append({"product": pid, "error": str(exc)})
 
@@ -278,7 +284,9 @@ def query_point_timeseries(
 
     qlon = _normalize_lon_for_grid(float(lon), lons)
     if lat < min(lats[0], lats[-1]) - 0.5 or lat > max(lats[0], lats[-1]) + 0.5:
-        raise ValueError(f"Latitude {lat} outside {source} domain [{min(lats[0], lats[-1]):.2f}, {max(lats[0], lats[-1]):.2f}]")
+        raise ValueError(
+            f"Latitude {lat} outside {source} domain [{min(lats[0], lats[-1]):.2f}, {max(lats[0], lats[-1]):.2f}]"
+        )
 
     iy = int(np.argmin(np.abs(lats - lat)))
     ix = int(np.argmin(np.abs(lons - qlon)))
@@ -308,7 +316,16 @@ def query_point_timeseries(
             d = None if not np.isfinite(ang[k]) else round(float(ang[k]), 1)
             if s is not None:
                 valid_spd.append(s)
-            series.append({"frame": idx, "validTime": times[idx], "magnitude": s, "directionDeg": d, "u": None if not np.isfinite(u_vals[k]) else round(float(u_vals[k]), 3), "v": None if not np.isfinite(v_vals[k]) else round(float(v_vals[k]), 3)})
+            series.append(
+                {
+                    "frame": idx,
+                    "validTime": times[idx],
+                    "magnitude": s,
+                    "directionDeg": d,
+                    "u": None if not np.isfinite(u_vals[k]) else round(float(u_vals[k]), 3),
+                    "v": None if not np.isfinite(v_vals[k]) else round(float(v_vals[k]), 3),
+                }
+            )
         return {
             "source": source,
             "model": ptr.get("model"),
@@ -394,8 +411,16 @@ def _slice_plane(
 
     if is_vector:
         u_meta, v_meta = vars_meta[0], vars_meta[1]
-        u = _decode_codes(np.asarray(_get_array(group, bundle_id, u_meta["id"])[fidx, y0:y1, x0:x1]), u_meta["quantization"], u_meta["id"])
-        v = _decode_codes(np.asarray(_get_array(group, bundle_id, v_meta["id"])[fidx, y0:y1, x0:x1]), v_meta["quantization"], v_meta["id"])
+        u = _decode_codes(
+            np.asarray(_get_array(group, bundle_id, u_meta["id"])[fidx, y0:y1, x0:x1]),
+            u_meta["quantization"],
+            u_meta["id"],
+        )
+        v = _decode_codes(
+            np.asarray(_get_array(group, bundle_id, v_meta["id"])[fidx, y0:y1, x0:x1]),
+            v_meta["quantization"],
+            v_meta["id"],
+        )
         field = np.hypot(u, v)
         if bundle_id in ("current", "wave", "windwave", "swell"):
             field[field == 0.0] = np.nan
@@ -471,7 +496,13 @@ def compare_models(
 
     # Align shapes via nearest-neighbor sampling when grids differ
     if fa.shape != fb.shape:
-        yi = np.clip(np.searchsorted(lats_b if lats_b[0] < lats_b[-1] else -lats_b, lats_a if lats_b[0] < lats_b[-1] else -lats_a), 0, fb.shape[0] - 1)
+        yi = np.clip(
+            np.searchsorted(
+                lats_b if lats_b[0] < lats_b[-1] else -lats_b, lats_a if lats_b[0] < lats_b[-1] else -lats_a
+            ),
+            0,
+            fb.shape[0] - 1,
+        )
         xi = np.clip(np.searchsorted(lons_b, lons_a), 0, fb.shape[1] - 1)
         fb_aligned = fb[np.ix_(yi, xi)]
     else:
@@ -494,7 +525,7 @@ def compare_models(
         "maxB": round(float(fb_aligned[both].max()), 3),
         "biasAminusB": round(float(diff.mean()), 3),
         "mae": round(float(np.abs(diff).mean()), 3),
-        "rmse": round(float(np.sqrt(np.mean(diff ** 2))), 3),
+        "rmse": round(float(np.sqrt(np.mean(diff**2))), 3),
         "maxAbsDiff": round(float(np.abs(diff).max()), 3),
     }
 
@@ -627,8 +658,14 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "source": {"type": "string", "description": "Model id, e.g. cmemsphy, cmemswav, wenhai, gfs, ecmwf, ifs, aifs"},
-                    "variable": {"type": "string", "description": "Variable id, e.g. sst, current, zos, sss, mld, wave, windwave, swell, perpw, tmp2m, wind10m, prate, prmsl"},
+                    "source": {
+                        "type": "string",
+                        "description": "Model id, e.g. cmemsphy, cmemswav, wenhai, gfs, ecmwf, ifs, aifs",
+                    },
+                    "variable": {
+                        "type": "string",
+                        "description": "Variable id, e.g. sst, current, zos, sss, mld, wave, windwave, swell, perpw, tmp2m, wind10m, prate, prmsl",
+                    },
                     "lat": {"type": "number", "description": "Latitude in degrees (-80 to 90)"},
                     "lon": {"type": "number", "description": "Longitude in degrees (-180 to 180)"},
                     "max_frames": {"type": "integer", "description": "Max frames to return (default 24)"},
@@ -651,7 +688,10 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "lat_max": {"type": "number"},
                     "lon_min": {"type": "number"},
                     "lon_max": {"type": "number"},
-                    "frame_index": {"type": "integer", "description": "0-based forecast frame index (0 = analysis/initial time)"},
+                    "frame_index": {
+                        "type": "integer",
+                        "description": "0-based forecast frame index (0 = analysis/initial time)",
+                    },
                 },
                 "required": ["source", "variable", "lat_min", "lat_max", "lon_min", "lon_max"],
             },
@@ -689,9 +729,15 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "properties": {
                     "lat": {"type": "number"},
                     "lon": {"type": "number"},
-                    "max_wave_m": {"type": "number", "description": "Max safe significant wave height in meters (default 2.5)"},
+                    "max_wave_m": {
+                        "type": "number",
+                        "description": "Max safe significant wave height in meters (default 2.5)",
+                    },
                     "max_wind_ms": {"type": "number", "description": "Max safe 10m wind speed in m/s (default 15.0)"},
-                    "max_current_ms": {"type": "number", "description": "Optional max safe surface current speed in m/s"},
+                    "max_current_ms": {
+                        "type": "number",
+                        "description": "Optional max safe surface current speed in m/s",
+                    },
                 },
                 "required": ["lat", "lon"],
             },
@@ -723,13 +769,25 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "model": {"type": "string", "description": "Dataset id to switch to, e.g. cmemsphy, cmemswav, wenhai, gfs, ecmwf, ifs, aifs"},
-                    "variable": {"type": "string", "description": "Bundle id to activate, e.g. sst, current, zos, sss, mld, wave, windwave, swell, perpw, tmp2m, prate, wind10m"},
+                    "model": {
+                        "type": "string",
+                        "description": "Dataset id to switch to, e.g. cmemsphy, cmemswav, wenhai, gfs, ecmwf, ifs, aifs",
+                    },
+                    "variable": {
+                        "type": "string",
+                        "description": "Bundle id to activate, e.g. sst, current, zos, sss, mld, wave, windwave, swell, perpw, tmp2m, prate, wind10m",
+                    },
                     "frame_index": {"type": "integer", "description": "0-based timeline frame index to jump to"},
                     "lat": {"type": "number", "description": "Target latitude to fly to"},
                     "lon": {"type": "number", "description": "Target longitude to fly to"},
-                    "zoom": {"type": "number", "description": "Target map zoom level (e.g. 4.5 for regional sea, 6 for coastal)"},
-                    "drop_probe": {"type": "boolean", "description": "If true and lat/lon are provided, drop a probe pin at (lat, lon)"},
+                    "zoom": {
+                        "type": "number",
+                        "description": "Target map zoom level (e.g. 4.5 for regional sea, 6 for coastal)",
+                    },
+                    "drop_probe": {
+                        "type": "boolean",
+                        "description": "If true and lat/lon are provided, drop a probe pin at (lat, lon)",
+                    },
                     "label": {"type": "string", "description": "Short Chinese/English label describing this map view"},
                 },
                 "required": [],
