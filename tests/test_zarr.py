@@ -10,6 +10,7 @@ physical values on its own.
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import shutil
@@ -21,14 +22,14 @@ from pathlib import Path
 import numpy as np
 
 from tests._support import ClassTempRoot, requires_native
-from xuebuild import binconvert, binformat, zarrcodec, zarrstore, zstdcli
+from xuebuild import binconvert, binformat, columnbuild, zarrcodec, zarrstore, zstdcli
 from xuebuild.discover import published_bundle_ids
 from xuebuild.errors import BundleError, ManifestError
 from xuebuild.grid import GridInfo
 from xuebuild.manifest import validate_bin_manifest
 from xuebuild.metadata import build_metadata
 from xuebuild.quantize import SERIES_CODEBOOK_TABLE, SERIES_CODEBOOKS, codebook_from_metadata
-from xuebuild.sources import source_spec
+from xuebuild.sources import COLUMN_STORE_SOURCES, SOURCES, source_spec
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_GRIB = REPOSITORY_ROOT / "tests" / "fixtures" / "gfs.2026081406.f000.crop.grib2"
@@ -263,6 +264,47 @@ class StoreTests(ClassTempRoot, unittest.TestCase):
         with self.assertRaises(BundleError):
             zarrstore.ArrayGeometry.from_metadata(broken)
 
+    def test_shards_that_are_bands_of_rows_still_read(self) -> None:
+        """The reader takes the band from the array's chunk shape: three tile
+        rows in bands of two are two shards, the second half past the grid,
+        whose entries there name no chunk."""
+        report = self.stores[True, "end"]
+        store = self.root / "bands.zarr"
+        shutil.copytree(report.path, store)
+        for name in ("tmp2m", "prate"):
+            metadata = zarrstore.read_json(store / name / "zarr.json")
+            whole = zarrstore.ArrayGeometry.from_metadata(metadata)
+            shard = (store / name / "c" / "0" / "0" / "0").read_bytes()
+            entries = zarrstore._shard_index(shard, whole.chunks_per_shard, "end")
+            metadata["chunk_grid"]["configuration"]["chunk_shape"] = [24, 8, 20]
+            (store / name / "zarr.json").write_bytes(zarrstore._dump_json(metadata))
+            geometry = zarrstore.ArrayGeometry.from_metadata(metadata)
+            self.assertEqual((geometry.shard_bands, geometry.shard_count, geometry.chunks_per_shard), (2, 2, 32))
+            self.assertEqual(geometry.shard_shape, (24, 8, 20))
+            self.assertEqual(geometry.shard_of(3, 9), (1, 25))
+            self.assertEqual([geometry.shard_path(shard) for shard in range(2)], ["c/0/0/0", "c/0/1/0"])
+            for band in range(2):
+                payloads, index = b"", b""
+                for time_chunk in range(4):
+                    for tile in range(band * 8, (band + 1) * 8):
+                        if tile >= whole.tile_count:
+                            index += zarrstore._INDEX_ENTRY.pack(2**64 - 1, 2**64 - 1)
+                            continue
+                        offset, length = entries[time_chunk * whole.tile_count + tile]
+                        index += zarrstore._INDEX_ENTRY.pack(len(payloads), length)
+                        payloads += shard[offset : offset + length]
+                path = store / name / geometry.shard_path(band)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(payloads + index + zarrstore._INDEX_CHECKSUM.pack(zarrstore.crc32c(index)))
+        for numeric_id, name in enumerate(PAIR, start=1):
+            np.testing.assert_array_equal(read_back(store, name, len(MIXED_HOURS)), expected_codes(numeric_id))
+            np.testing.assert_array_equal(np.stack(zarrstore.read_frames(store, name)), expected_codes(numeric_id))
+        for chunk_shape in ([24, 6, 20], [24, 16, 20], [24, 8, 15]):
+            broken = zarrstore.read_json(store / "prate" / "zarr.json")
+            broken["chunk_grid"]["configuration"]["chunk_shape"] = chunk_shape
+            with self.subTest(chunk_shape=chunk_shape), self.assertRaises(BundleError):
+                zarrstore.ArrayGeometry.from_metadata(broken)
+
     def test_the_shard_index_is_verified(self) -> None:
         report = self.stores[False, "end"]
         store = self.root / "corrupt.zarr"
@@ -323,6 +365,85 @@ class SeriesStoreTests(ClassTempRoot, unittest.TestCase):
         block = zarrstore.read_array_chunk(self.delta.path, "tmp2m", 0, tile)
         self.assertEqual(block.shape, (len(MIXED_HOURS), 8, 8))
         np.testing.assert_array_equal(block[:, 4 - row, 4 - column], expected_codes(1)[:, 4, 4])
+
+    def test_a_series_array_over_the_bound_is_cut_into_bands_of_rows(self) -> None:
+        """Two block rows bounded to one per shard: a shard per band under
+        `c/0/<band>/0`, the same codes, and the same inner chunks as the one
+        shard holds."""
+        row_codes = len(MIXED_HOURS) * 8 * 24
+        whole = zarrstore.ArrayGeometry.from_metadata(zarrstore.read_json(self.delta.path / "tmp2m" / "zarr.json"))
+        for location in zarrstore.INDEX_LOCATIONS:
+            report = zarrstore.write_store(
+                self.source,
+                self.root / f"bands-{location}.series.zarr",
+                delta=True,
+                series=True,
+                index_location=location,
+                shard_codes=row_codes,
+            )
+            self.assertEqual(report.byte_length, zarrstore.store_byte_length(report.path))
+            self.assertEqual(report.chunk_count, self.delta.chunk_count)
+            for numeric_id, name in enumerate(PAIR, start=1):
+                with self.subTest(index_location=location, variable=name):
+                    geometry = zarrstore.ArrayGeometry.from_metadata(
+                        zarrstore.read_json(report.path / name / "zarr.json")
+                    )
+                    self.assertEqual(geometry.shard_shape, (len(MIXED_HOURS), 8, 24))
+                    objects = sorted(
+                        path.relative_to(report.path / name).as_posix()
+                        for path in (report.path / name / "c").rglob("*")
+                        if path.is_file()
+                    )
+                    self.assertEqual(objects, ["c/0/0/0", "c/0/1/0"])
+                    np.testing.assert_array_equal(
+                        read_back(report.path, name, len(MIXED_HOURS)), expected_codes(numeric_id)
+                    )
+                    for tile in range(whole.tile_count):
+                        np.testing.assert_array_equal(
+                            zarrstore.read_array_chunk(report.path, name, 0, tile),
+                            zarrstore.read_array_chunk(self.delta.path, name, 0, tile),
+                        )
+        # At the bound, and not one code under it, the array is one shard.
+        self.assertEqual(zarrstore.series_band_rows(len(MIXED_HOURS), 9, 17, (8, 8), 2 * row_codes), 2)
+        self.assertEqual(zarrstore.series_band_rows(len(MIXED_HOURS), 9, 17, (8, 8), 2 * row_codes - 1), 1)
+
+    def test_a_band_past_the_grid_names_chunks_never_written(self) -> None:
+        """Five block rows in bands of three: the second band's last row of
+        blocks is off the grid, and its index entries say so."""
+        report = zarrstore.write_store(
+            self.source,
+            self.root / "overhang.series.zarr",
+            delta=True,
+            series=True,
+            block=(8, 2),
+            shard_codes=3 * len(MIXED_HOURS) * 2 * 24,
+        )
+        geometry = zarrstore.ArrayGeometry.from_metadata(zarrstore.read_json(report.path / "tmp2m" / "zarr.json"))
+        self.assertEqual((geometry.tile_rows, geometry.shard_tile_rows, geometry.shard_bands), (5, 3, 2))
+        shard = (report.path / "tmp2m" / "c" / "0" / "1" / "0").read_bytes()
+        entries = zarrstore._shard_index(shard, geometry.chunks_per_shard, "end")
+        never = (zarrstore._EMPTY_ENTRY, zarrstore._EMPTY_ENTRY)
+        self.assertEqual([entry == never for entry in entries], [False] * 6 + [True] * 3)
+        np.testing.assert_array_equal(read_back(report.path, "tmp2m", len(MIXED_HOURS)), expected_codes(1))
+
+    def test_the_published_grids_are_cut_within_the_cdns_limit(self) -> None:
+        """A shard's codes, two bytes each, fit an object the CDN caches; a
+        source with a column store, which is cut from arrays of one shard,
+        stays within one."""
+        self.assertLess(2 * zarrstore.SERIES_SHARD_CODES, columnbuild.MAX_OBJECT_BYTES)
+        grids = {"gfs": (721, 1440, 1), "sflux": (1536, 3072, 4)}
+        shipped = {model for model, spec in SOURCES.items() if spec.series_bundle_ids}
+        self.assertEqual(shipped, set(grids))
+        for model, (height, width, bands) in grids.items():
+            with self.subTest(model=model):
+                spec = source_spec(model)
+                rows = zarrstore.series_band_rows(
+                    len(spec.forecast_hours(spec.horizon_hours)), height, width, zarrstore.SERIES_BLOCK
+                )
+                block_rows = math.ceil(height / 8)
+                self.assertEqual(math.ceil(block_rows / rows), bands)
+                if model in COLUMN_STORE_SOURCES:
+                    self.assertEqual(bands, 1)
 
     def test_the_chains_are_the_bundles_predictors(self) -> None:
         for report, delta in ((self.delta, True), (self.plain, False)):
@@ -656,13 +777,15 @@ class NativeStoreWriterTests(ClassTempRoot, unittest.TestCase):
 
         if not native_writes_wide_series():
             self.skipTest("the installed xuepy wheel's write_store predates uint16 series planes")
-        for widened in (PAIR, ("tmp2m",)):
+        # Whole, then bounded to five block rows of two in bands of three.
+        cuts = ({}, {"block": (8, 2), "shard_codes": 3 * len(MIXED_HOURS) * 2 * 24})
+        for widened, cut in itertools.product((PAIR, ("tmp2m",)), cuts):
             source = widened_source(widened)
             for delta in (False, True):
-                stem = f"wide-{'-'.join(widened)}-{int(delta)}"
+                stem = f"wide-{'-'.join(widened)}-{int(delta)}-{len(cut)}"
                 with self.subTest(store=stem):
                     reference = zarrstore.write_store(
-                        source, self.root / "reference" / f"{stem}.zarr", delta=delta, series=True
+                        source, self.root / "reference" / f"{stem}.zarr", delta=delta, series=True, **cut
                     )
                     subject = xue.write_store(
                         binformat.metadata_json_bytes(source.metadata).decode("utf-8"),
@@ -683,6 +806,7 @@ class NativeStoreWriterTests(ClassTempRoot, unittest.TestCase):
                         self.root / "subject" / f"{stem}.zarr",
                         delta=delta,
                         series=True,
+                        **cut,
                     )
                     if subject["zstdVersion"] != ".".join(map(str, zstdcli.zstd_version())):
                         self.skipTest(f"libzstd differs: the wheel carries {subject['zstdVersion']}")
@@ -744,12 +868,15 @@ class ZarrClientTests(ClassTempRoot, unittest.TestCase):
         import zarr
 
         zarrcodec.register()
-        report = zarrstore.write_store(widened_source(), self.root / "wide.series.zarr", delta=True, series=True)
-        group = zarr.open_group(report.path, mode="r")
-        for numeric_id, name in enumerate(PAIR, start=1):
-            with self.subTest(variable=name):
-                self.assertEqual(group[name].dtype, np.uint16)
-                np.testing.assert_array_equal(group[name][:], wide_codes(numeric_id))
+        # In one shard, then in two bands of rows, the second past the grid.
+        for cut in ({}, {"block": (8, 2), "shard_codes": 3 * len(MIXED_HOURS) * 2 * 24}):
+            store = self.root / f"wide-{len(cut)}.series.zarr"
+            report = zarrstore.write_store(widened_source(), store, delta=True, series=True, **cut)
+            group = zarr.open_group(report.path, mode="r")
+            for numeric_id, name in enumerate(PAIR, start=1):
+                with self.subTest(variable=name, cut=cut):
+                    self.assertEqual(group[name].dtype, np.uint16)
+                    np.testing.assert_array_equal(group[name][:], wide_codes(numeric_id))
 
     def test_the_delta_codec_round_trips_through_zarr_python(self) -> None:
         import zarr

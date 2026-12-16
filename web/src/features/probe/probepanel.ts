@@ -206,6 +206,9 @@ export interface ProbePanelDeps {
   readonly frameLeadSeconds: (index: number) => number;
   readonly frameValidTime: (index: number) => number;
   readonly showingObservations: () => boolean;
+  /** Whether the case is a record of years, which has no clock for the
+   * pinned point's zone to move. */
+  readonly showingYearlyRecord: () => boolean;
   readonly probeStampLine: (index: number, member: VariableSession | null) => string;
   readonly segmentLabel: (segment: TimelineSegment) => string;
   readonly formatDate: (value: string | number) => string;
@@ -260,6 +263,7 @@ export function createProbePanel(deps: ProbePanelDeps) {
     frameCount,
     frameAxis,
     showingObservations,
+    showingYearlyRecord,
     frameOffset,
     frameLeadSeconds,
     frameValidTime,
@@ -1422,9 +1426,11 @@ export function createProbePanel(deps: ProbePanelDeps) {
     probePanel.coords.textContent = pinnedPointText(series.latitude, series.longitude);
     probePanel.cell.textContent = cell ? cellCentreText(cell.latitude, cell.longitude) : "";
     renderProbeElevation({ latitude: series.latitude, longitude: series.longitude });
-    probePanel.zone.textContent = probeZone
-      ? zoneDisplayName(probeZone, frameValidTime(deps.page.activeFrameIndex ?? Number(slider.value)))
-      : "";
+    // The zone is named for the stamps it moves; a record of years has none.
+    probePanel.zone.textContent =
+      probeZone && !showingYearlyRecord()
+        ? zoneDisplayName(probeZone, frameValidTime(deps.page.activeFrameIndex ?? Number(slider.value)))
+        : "";
     probePanel.compare.href = compareUrl(point.latitude, point.longitude);
     probePanel.compare.textContent = t("compareLink");
     const address = workbenchAddress();
@@ -1881,9 +1887,10 @@ export function createProbePanel(deps: ProbePanelDeps) {
 
   /** The day marks, read off the same plan the capsule's strip is built from
    * — whole forecast days from the run, every other one past six days, month
-   * boundaries on a seasonal axis — so the two read the same instants. Every
-   * segment is drawn here, including the ones the capsule drops for want of
-   * room: the header has the whole width to itself. */
+   * boundaries on a seasonal axis, decades on a record of years — so the two
+   * read the same instants. Every segment is drawn here, including the ones
+   * the capsule drops for want of room: the header has the whole width to
+   * itself. */
   function meteogramDayMarks(): DayMark[] {
     return deps.page.timeline.segments.map((segment) => ({ index: segment.index, label: segmentLabel(segment) }));
   }

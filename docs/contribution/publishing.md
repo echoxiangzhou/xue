@@ -486,6 +486,7 @@ make prune-r2-tc-images                              # pictures the index droppe
 make upload-r2-airport-images                        # the cards it drew, the index last
 make prune-r2-airport-images                         # cards the index dropped, once 30 days old
 make live-airport-index && make airport-build        # merges onto the live 24 h history
+make upload-r2-airport-climate EDITION=2016-2025     # once a year; refuses an edition already on R2
 make upload-r2-airport ROUND=202609161440 && make prune-r2-airport  # history → index → pointer; keeps three hours
 make live-sounding-index && make sounding-build      # watermark + carry-forward from the live issue
 make upload-r2-sounding ISSUE=2026091402 && make prune-r2-sounding  # keeps seven days
@@ -645,6 +646,12 @@ be read, so a case uploaded with `showcase.json` alone stays invisible.
 anything, a tree missing any of the three or whose `items.json` and
 `showcase.json` list different cases. Authoring:
 [`showcase/README.md`](../../showcase/README.md).
+
+A case's pages (`/showcase/<id>` in every language) and its sitemap entries
+are built with the shell from the published catalog, so an upload is
+followed by a Pages deploy (`gh workflow run deploy-pages.yml`, unless a push
+is about to start one). Until that deploy the list shows the case's card and
+the card's link answers 404.
 
 ## The shell
 

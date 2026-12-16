@@ -518,6 +518,12 @@ export const en = {
   // A record of days (a case whose timeline is `daily`) has no cycle:
   // the line that names one names the days the record spans.
   recordSpan: "Record span",
+  // A record of years (`timeline: "yearly"`): what the slider and a printed
+  // chart call a frame's year, the label of the line that counts the frame
+  // in the record ("46 / 47"), and the strip of decade marks.
+  recordYear: "Year",
+  recordFrame: "Frame",
+  recordDecadesAria: "Decades",
   // An observation dataset has no run cycle and no lead time: the line that
   // names a forecast's cycle names the window's newest observation instead,
   // and a frame is an observation, not a forecast.
@@ -858,6 +864,9 @@ export const en = {
   legendCatModerateSevere: "Moderate–severe",
   legendCatSevere: "Severe",
   varLabelTmp2m: "2 m temperature",
+  /** The 2 m temperature's departure from the mean of a reference
+   * period: a difference, in the temperature's unit. */
+  varLabelTmpa2m: "2 m temperature anomaly",
   varLabelPrate: "Precipitation rate",
   /** The precipitation setup: the rate with the pressure, the flow, the
    * warm moist inflow and the frontal zone that make it. */
@@ -1579,6 +1588,86 @@ export const en = {
   varLabelThetaoDepth: "Sea water temperature at {depth} m",
   varLabelSoDepth: "Sea water salinity at {depth} m",
   varLabelCurrentDepth: "Ocean current at {depth} m",
+  // The warming page (`/warming`): the ERA5 annual mean 2 m temperature of
+  // every year since 1979 as an anomaly map, with the record's global and
+  // latitude-band means beside it. `{period}` is a span of years written by
+  // the page ("1991–2020"), `{unit}` the reader's temperature unit and
+  // `{span}` a difference with its unit; a difference is never a
+  // temperature, so "per decade" follows a signed figure.
+  // `warmingPerDecadeUnit` is that unit standing apart from its figures (a
+  // legend's caption, a column's head). The four `warmingFact…` labels and
+  // the three `warmingBand…` names each share a line with a figure, so they
+  // stay short; the two polar bands take the presets' names.
+  // `warmingBaselineNote`, `warmingBaselineTrend` and `warmingNeedsFrames`
+  // take turns as the one line under the baseline control.
+  // `warmingPinLoading` and `warmingPinFailed` follow the pinned place's
+  // coordinates after a middle dot, so they start in lower case where the
+  // language has one. The card on the case list uses the last four and
+  // `warmingFactTrend`.
+  warmingTitle: "Global warming",
+  warmingMetaDescription:
+    "ERA5 annual mean 2 m temperature since 1979: an anomaly map for each year, the global mean, five latitude bands and the linear trend.",
+  warmingEyebrow: "ERA5 · 2 m temperature",
+  warmingViewLabel: "Map",
+  warmingViewAnomaly: "Anomaly",
+  warmingViewTrend: "Trend",
+  warmingBaselineLabel: "Baseline",
+  warmingBaselineNote: "Anomalies are differences from this period's mean.",
+  warmingBaselineTrend: "The trend does not depend on the baseline.",
+  warmingNeedsFrames: "Available once every year has loaded",
+  warmingMapAria:
+    "Temperature anomaly map. Arrow keys move it; Enter pins the place at its centre; Escape clears the pinned place.",
+  warmingMapLoading: "Loading the map data",
+  warmingMapUnavailable: "The map data could not be loaded.",
+  warmingFramesProgress: "Loading every year for the trend: {loaded} / {total}",
+  warmingZoomIn: "Zoom in",
+  warmingZoomOut: "Zoom out",
+  warmingPresetsAria: "Turn the map to",
+  warmingPresetAsia: "Asia",
+  warmingPresetArctic: "Arctic",
+  warmingPresetEurope: "Europe",
+  warmingPresetAmericas: "Americas",
+  warmingPresetAntarctic: "Antarctic",
+  warmingLegendAnomaly: "Annual mean minus the {period} mean, {unit}",
+  warmingLegendTrend: "Linear trend over {period}, {unit}",
+  warmingPerDecadeUnit: "{unit} / decade",
+  warmingHint: "Drag to turn the map. Click a place to pin it and chart its years.",
+  warmingHintTrend: "Drag to turn the map. Click a place to pin it and read its trend.",
+  warmingFactMean: "Global mean",
+  warmingFactAnomaly: "Anomaly",
+  warmingFactRank: "Rank, warmest first",
+  warmingFactTrend: "Trend per decade",
+  warmingPerDecade: "{value} per decade",
+  warmingPinClear: "Clear",
+  warmingPinLoading: "loading its years",
+  warmingPinFailed: "its years could not be loaded",
+  warmingSeriesHeading: "Global mean anomaly",
+  warmingChartKeys: "Arrow keys change the year.",
+  warmingPlace: "Pinned place",
+  warmingKeyTrend: "Linear trend",
+  warmingKeyBaseline: "Baseline period",
+  warmingBandsHeading: "Anomaly by latitude band",
+  warmingBandsShared: "The colour scale is the map's.",
+  warmingBandsScale: "The colour scale ends at ±{span}.",
+  warmingBandNorth: "Northern mid-latitudes",
+  warmingBandTropics: "Tropics",
+  warmingBandSouth: "Southern mid-latitudes",
+  warmingWarmestHeading: "Warmest five years",
+  warmingYear: "Year",
+  warmingPrevYear: "Previous year",
+  warmingNextYear: "Next year",
+  warmingStripeScale: "Stripes: global mean",
+  warmingTableSummary: "The global mean of every year as a table",
+  warmingTableMean: "Global mean, {unit}",
+  warmingTableAnomaly: "Against {period}, {unit}",
+  warmingNote:
+    "The map shows the ERA5 annual mean 2 m temperature minus the mean of the baseline period. The record used here begins in 1979, so the page gives no figure relative to pre-industrial levels.",
+  warmingCaseLink: "Open this record in the viewer",
+  warmingCardSummary:
+    "ERA5 annual mean 2 m temperature: an anomaly map for each year, the global mean, five latitude bands and the trend.",
+  warmingCardYears: "Years",
+  warmingCardWarmest: "Warmest year",
+  warmingCardViewer: "In the viewer",
 } as const;
 
 /** Every key the UI can ask for. Each locale module is typed against this,

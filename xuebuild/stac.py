@@ -85,10 +85,10 @@ _XUE_PROVIDER = {
 
 # The point products published beside the runs (`docs/sounding.md`,
 # `docs/airport.md`, `docs/synop.md`, `docs/tc.md`, `docs/nexrad.md`, `docs/fire.md`, `docs/aq.md`,
-# `docs/alerts.md`): a fixed list rather than a registry,
+# `docs/alerts.md`, `docs/airport-climate.md`): a fixed list rather than a registry,
 # since each is its own pipeline under one delivery contract
 # (`xuebuild/pointproduct.py`). They are the root catalog's other children.
-POINT_PRODUCTS = ("sounding", "airport", "synop", "tc", "nexrad", "fire", "aq", "alerts")
+POINT_PRODUCTS = ("sounding", "airport", "synop", "tc", "nexrad", "fire", "aq", "alerts", "airport-climate")
 
 # The point products the root catalog names: those a scheduled pipeline
 # publishes. `nexrad` has none (the shell reads the public Level III bucket
@@ -300,13 +300,18 @@ def _bbox_geometry(bbox: list[float]) -> dict[str, Any]:
     return {"type": "MultiPolygon", "coordinates": [[ring(west, 180.0)], [ring(-180.0, east)]]}
 
 
-def _axis_seconds(time: dict[str, Any]) -> list[int]:
-    unit = int(time["unitSeconds"])
+def _axis_offsets(time: dict[str, Any]) -> list[int]:
+    """A bundle axis's frame offsets, in its own units."""
     if "frameOffsets" in time:
-        return [int(offset) * unit for offset in time["frameOffsets"]]
+        return [int(offset) for offset in time["frameOffsets"]]
     first = int(time["firstFrameOffset"])
     step = int(time["frameStep"])
-    return [(first + index * step) * unit for index in range(int(time["frameCount"]))]
+    return [first + index * step for index in range(int(time["frameCount"]))]
+
+
+def _axis_seconds(time: dict[str, Any]) -> list[int]:
+    unit = int(time["unitSeconds"])
+    return [offset * unit for offset in _axis_offsets(time)]
 
 
 def _time_axis_of(manifest: dict[str, Any]) -> tuple[list[int], bool]:
@@ -320,6 +325,45 @@ def _time_axis_of(manifest: dict[str, Any]) -> tuple[list[int], bool]:
     if leads:
         return sorted(leads), True
     return [hour * 3600 for hour in range(int(manifest["forecastHours"]) + 1)], False
+
+
+def _record_years(manifest: dict[str, Any]) -> list[int]:
+    """The years of a record of years (a case whose row says ``timeline:
+    "yearly"``), ascending. Its axis is nominal: a frame's year is the UTC
+    year of the run time plus the frame's offset in axis units (docs/stac.md,
+    "The showcase"), over every axis the manifest's metadata carries. A
+    manifest without metadata states only ``forecastHours``, the last offset
+    of an axis read from zero."""
+    offsets: set[int] = set()
+    for _, metadata in _metadata_blocks(manifest):
+        offsets.update(_axis_offsets(metadata["time"]))
+    if not offsets:
+        offsets = set(range(int(manifest["forecastHours"]) + 1))
+    first = _parse_time(manifest["runTime"]).year
+    years = [first + offset for offset in sorted(offsets)]
+    if years[-1] > 9999:
+        raise StacError(f"a record of years cannot reach the year {years[-1]}")
+    return years
+
+
+def _year_start(year: int) -> str:
+    return f"{year:04d}-01-01T00:00:00Z"
+
+
+def _yearly_dimension(years: list[int]) -> dict[str, Any]:
+    """The ``time`` dimension of a record of years: each frame at the first
+    instant of its year, with ``step`` in years where the record misses
+    none and ``values`` where it does."""
+    steps = {b - a for a, b in pairwise(years)}
+    step = f"P{next(iter(steps))}Y" if len(steps) == 1 else None
+    dimension: dict[str, Any] = {
+        "type": "temporal",
+        "extent": [_year_start(years[0]), _year_start(years[-1])],
+        "step": step,
+    }
+    if step is None:
+        dimension["values"] = [_year_start(year) for year in years]
+    return dimension
 
 
 def _temporal_dimension(run_time: datetime, leads: list[int]) -> dict[str, Any]:
@@ -681,25 +725,37 @@ def _up(depth: int) -> str:
 
 
 def _item_properties(
-    manifest: dict[str, Any], *, source: SourceSpec | CaseSource, grid: dict[str, Any] | None, bbox: list[float] | None
+    manifest: dict[str, Any],
+    *,
+    source: SourceSpec | CaseSource,
+    grid: dict[str, Any] | None,
+    bbox: list[float] | None,
+    years: list[int] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """The properties block shared by a run's Item and a case's, and the
-    extensions it uses."""
+    extensions it uses. ``years`` are the years of a record of years
+    (``_record_years``), which date the Item in place of its nominal axis."""
     run_time = _parse_time(manifest["runTime"])
     leads, from_metadata = _time_axis_of(manifest)
-    start = run_time + timedelta(seconds=leads[0])
-    end = run_time + timedelta(seconds=leads[-1])
     extensions = [DATACUBE_EXTENSION, FILE_EXTENSION]
     dimensions: dict[str, Any] = {}
     if grid is not None and bbox is not None:
         dimensions.update(_spatial_dimensions(grid, bbox))
-    dimensions["time"] = _temporal_dimension(run_time, leads)
+    if years is None:
+        start = iso_z(run_time + timedelta(seconds=leads[0]))
+        end = iso_z(run_time + timedelta(seconds=leads[-1]))
+        dimensions["time"] = _temporal_dimension(run_time, leads)
+    else:
+        # The whole of the first year to the whole of the last.
+        start = _year_start(years[0])
+        end = f"{years[-1]:04d}-12-31T23:59:59Z"
+        dimensions["time"] = _yearly_dimension(years)
     properties: dict[str, Any] = {
         # A period, so the two bounds carry it; `datetime` doubles the start
         # rather than going null so a client that sorts on it still can.
-        "datetime": iso_z(start),
-        "start_datetime": iso_z(start),
-        "end_datetime": iso_z(end),
+        "datetime": start,
+        "start_datetime": start,
+        "end_datetime": end,
         "xue:model": manifest["model"],
         "xue:product": manifest["product"],
         "xue:source": source.id,
@@ -743,7 +799,9 @@ def _item_properties(
             "latitudeStep": grid["latitude_step"],
             "wrapLongitude": grid["wraps"],
         }
-    if not source.observation:
+    # A record of years has no cycle and no leads: its run time and offsets
+    # only count the years.
+    if not source.observation and years is None:
         extensions.insert(0, FORECAST_EXTENSION)
         properties["forecast:reference_datetime"] = manifest["runTime"]
         # The extension's horizon is one lead; an Item covering a whole axis
@@ -899,7 +957,8 @@ def case_item(
             "longitude_step": ((bbox[2] - bbox[0]) % 360.0) / (width - 1) if width > 1 else 0.0,
             "latitude_step": (bbox[3] - bbox[1]) / (height - 1) if height > 1 else 0.0,
         }
-    properties, extensions = _item_properties(manifest, source=source, grid=grid, bbox=bbox)
+    years = _record_years(manifest) if entry.get("timeline") == "yearly" else None
+    properties, extensions = _item_properties(manifest, source=source, grid=grid, bbox=bbox, years=years)
     properties.update(
         {
             "title": entry["title"]["en"],
@@ -957,6 +1016,13 @@ def _point_product_directory(product: str, index_relative_path: str) -> str:
     directory name is."""
     path = Path(index_relative_path)
     product_name = re.escape(product)
+    if product == "airport-climate":
+        directory = path.parent.as_posix()
+        if path.name != INDEX_FILENAME or not re.fullmatch(
+            rf"{product_name}/{product_name}\.\d{{4}}-\d{{4}}(\.\d+)?", directory
+        ):
+            raise StacError(f"an airport-climate item derives from <edition>/index.json, not {index_relative_path}")
+        return directory
     leaf = rf"{product_name}\.(\d+)"
     directory = path.parent.as_posix()
     match = re.fullmatch(rf"{product_name}/(\d{{4}})/(\d{{2}})/(\d{{2}})/{leaf}", directory) or re.fullmatch(
@@ -987,7 +1053,7 @@ def _point_product_positions(
     airports' own, a storm's headline position. A storm with nothing
     observed has none, and an index of such storms alone has no geometry
     at all — which STAC allows, geometry null and no bbox."""
-    if product == "sounding":
+    if product in ("sounding", "airport-climate"):
         return [(float(station["lon"]), float(station["lat"])) for station in index["stations"]]
     if product == "airport":
         return [(float(row[2]), float(row[1])) for row in index["stations"]]
@@ -1038,6 +1104,9 @@ def _point_product_period(index: dict[str, Any], product: str, issued: datetime)
             iso_z(issued - timedelta(hours=24)),
             max((row[4] for row in index["stations"]), default=default),
         )
+    elif product == "airport-climate":
+        # Whole calendar years, on each airport's own clock.
+        bounds = (f"{index['period']['start']}-01-01T00:00:00Z", f"{index['period']['end']}-12-31T23:59:59Z")
     elif product == "synop" or product == "aq":
         # A network's `latest` is its newest station's newest time.
         newest = (
@@ -1108,6 +1177,23 @@ def _point_product_assets(
             "roles": ["data"],
             "xue:kind": "series",
             **_file_fields(descriptor["byteLength"], descriptor["crc32"], single_file=True),
+        }
+        return assets
+    if product == "airport-climate":
+        store = index["store"]
+        assets["climate"] = {
+            "href": store["path"],
+            "type": ZARR_MEDIA_TYPE,
+            "title": "Temperature by station, local hour and calendar day, station store",
+            "description": (
+                "A Zarr v3 group in the station branch of the Xue profile: temperature "
+                "[station, quantile, hour, day], count [station, hour, day] and daily_mean "
+                "[station, bound, day], each one shard with one inner chunk per station, so one airport "
+                "of one array is one Range request after the shard index."
+            ),
+            "roles": ["data"],
+            "xue:kind": "store",
+            **_file_fields(store["byteLength"], store["crc32"], single_file=False),
         }
         return assets
     if product == "alerts":
@@ -1252,7 +1338,9 @@ def _point_product_count(index: dict[str, Any], product: str) -> int:
     return len(index["stations"])
 
 
-def _point_product_label(product: str, issued: datetime) -> str:
+def _point_product_label(index: dict[str, Any], product: str, issued: datetime) -> str:
+    if product == "airport-climate":
+        return f"{index['period']['start']}–{index['period']['end']}"
     if product in ("airport", "synop", "nexrad", "fire", "aq", "alerts"):
         return f"{issued.strftime('%Y-%m-%d %H:%MZ')} round"
     return f"{issued.strftime('%Y-%m-%d %HZ')} issue"
@@ -1298,7 +1386,7 @@ def point_product_item(
     prose = _point_product_prose(product)
     count_key = {"tc": "xue:storms", "fire": "xue:detections", "alerts": "xue:alerts"}.get(product, "xue:stations")
     properties: dict[str, Any] = {
-        "title": f"{prose['title']} · {_point_product_label(product, issued)}",
+        "title": f"{prose['title']} · {_point_product_label(index, product, issued)}",
         # The issue is one instant a client sorts on; the period it covers
         # is the two bounds, as a run's Item states them.
         "datetime": iso_z(issued),
@@ -1342,9 +1430,13 @@ def point_product_collection(product: str, item: dict[str, Any], item_relative_p
 
     The extent is the whole world and an open interval: every issue is a
     rolling window whose start moves, so a Collection stating the live
-    issue's bounds would be wrong the moment the next one lands."""
+    issue's bounds would be wrong the moment the next one lands. The airport
+    climate is whole past years and states them."""
     prose = _point_product_prose(product)
     properties = item["properties"]
+    interval = (
+        [properties["start_datetime"], properties["end_datetime"]] if product == "airport-climate" else [None, None]
+    )
     collection: dict[str, Any] = {
         "type": "Collection",
         "stac_version": STAC_VERSION,
@@ -1357,7 +1449,7 @@ def point_product_collection(product: str, item: dict[str, Any], item_relative_p
         "providers": prose["providers"],
         "extent": {
             "spatial": {"bbox": [[-180.0, -90.0, 180.0, 90.0]]},
-            "temporal": {"interval": [[None, None]]},
+            "temporal": {"interval": [interval]},
         },
         "xue:pointer": f"latest-{product}.json",
         "xue:live": item["id"],

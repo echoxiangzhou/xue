@@ -50,6 +50,7 @@ export const TERRAIN_UNIFORM_NAMES = [
   "u_dem_texel_meters",
   "u_depth",
   "u_mesh_size",
+  "u_poles",
 ] as const;
 
 /** Elevation in metres (times the exaggeration) at a tile-local position,
@@ -150,6 +151,9 @@ float surfaceSample(vec2 coord) {
   float br = surfaceShadeTexel(c + ivec2(1, 1));
   return mix(mix(tl, tr, f.x), mix(bl, br, f.x), f.y);
 }
+// What surfaceShade gives level ground, whatever the light: the shade a
+// stretch without relief (past the DEM's data, a polar cap) is drawn with.
+const float SURFACE_LEVEL_SHADE = 0.42 + 0.78;
 float surfaceShade(vec2 coord) {
   // The stencil stays inside the texture: within a texel of its edge a
   // central difference would read one clamped sample, halve the slope and
@@ -231,6 +235,9 @@ export interface SurfaceTile {
   demTexelMeters: number;
   /** Cells per side of the terrain's mesh over this tile. */
   meshSize: number;
+  /** Whether the tile's north and south edges are the globe's rim, where
+   * MapLibre's terrain mesh hangs the polar cap instead of a skirt. */
+  poles: readonly [boolean, boolean];
 }
 
 interface TileIdLike {
@@ -283,6 +290,7 @@ export function surfaceTiles(map: MaplibreMap, args: CustomRenderMethodInput): S
       demUnpack: data.u_terrain_unpack,
       exaggeration: data.u_terrain_exaggeration,
       meshSize,
+      poles: [globe && y === 0, globe && y === count - 1],
       demTexelMeters: (EARTH_CIRCUMFERENCE_M * Math.cos(latitude)) / 2 ** sourceZ / Math.max(1, data.u_terrain_dim),
     });
   }
@@ -328,6 +336,7 @@ export function bindSurfaceTile(
   if (uniforms.u_terrain_exaggeration) gl.uniform1f(uniforms.u_terrain_exaggeration, tile.exaggeration);
   if (uniforms.u_dem_texel_meters) gl.uniform1f(uniforms.u_dem_texel_meters, tile.demTexelMeters);
   if (uniforms.u_mesh_size) gl.uniform1f(uniforms.u_mesh_size, tile.meshSize);
+  if (uniforms.u_poles) gl.uniform2f(uniforms.u_poles, tile.poles[0] ? 1 : 0, tile.poles[1] ? 1 : 0);
   if (depthUnit !== null && uniforms.u_depth) {
     gl.activeTexture(gl.TEXTURE0 + depthUnit);
     gl.bindTexture(gl.TEXTURE_2D, tile.depth);
@@ -381,40 +390,98 @@ export function gridMesh(
 }
 
 /** Positions at or past this mark a skirt vertex: the edge vertex it hangs
- * from, plus `SKIRT_OFFSET` on both axes. */
+ * from, plus `SKIRT_OFFSET` on both axes. A side wall's skirt vertex carries
+ * another `SKIRT_OFFSET` on y (`SIDE_SKIRT_OFFSET` in all), which tells it
+ * apart from the north or south wall's vertex at the same corner. */
 export const SKIRT_OFFSET = 10;
+export const SIDE_SKIRT_OFFSET = 2 * SKIRT_OFFSET;
 
 /** A tile mesh with skirts: `gridMesh` plus a wall hanging down from each
  * edge, so where a tile meets a neighbour of another level of detail the
  * gap between their edges shows the field's own colour rather than the
- * basemap under it — what MapLibre's terrain mesh does for the same seam. */
-export function skirtedTileMesh(size: number): { positions: Float32Array; indices: Uint32Array } {
+ * basemap under it — what MapLibre's terrain mesh does for the same seam.
+ *
+ * As in MapLibre's mesh, the north and south walls and the two side walls
+ * have skirt vertices of their own, even at the corners: on the globe the
+ * vertex stage turns the north (south) wall of the top (bottom) tile row
+ * into the polar cap, and a side wall sharing the corner's skirt vertex
+ * would then reach to the pole as a sliver along the tile's meridian.
+ *
+ * The indices run north wall, grid, south wall, side walls (`TileMesh`),
+ * so the surface of a polar tile and its cap are one contiguous run and the
+ * walls another (`tileMeshRuns`). */
+export interface TileMesh {
+  positions: Float32Array;
+  indices: Uint32Array;
+  /** Where the grid's indices begin and the south wall's and the side
+   * walls' do; the north wall's start at 0. */
+  gridStart: number;
+  southStart: number;
+  sideStart: number;
+}
+
+export function skirtedTileMesh(size: number): TileMesh {
   const grid = gridMesh(size, size);
-  const edge: number[] = [];
-  for (let column = 0; column < size; column += 1) edge.push(column);
-  for (let row = 0; row < size; row += 1) edge.push(row * (size + 1) + size);
-  for (let column = size; column > 0; column -= 1) edge.push(size * (size + 1) + column);
-  for (let row = size; row > 0; row -= 1) edge.push(row * (size + 1));
   const base = grid.positions.length / 2;
-  const positions = new Float32Array(grid.positions.length + edge.length * 2);
+  const edgeVertices = size + 1;
+  // North skirt, south skirt, west skirt, east skirt: one row of
+  // `size + 1` vertices each.
+  const positions = new Float32Array(grid.positions.length + 4 * edgeVertices * 2);
   positions.set(grid.positions);
-  edge.forEach((vertex, at) => {
-    positions[(base + at) * 2] = grid.positions[vertex * 2]! + SKIRT_OFFSET;
-    positions[(base + at) * 2 + 1] = grid.positions[vertex * 2 + 1]! + SKIRT_OFFSET;
-  });
-  const indices = new Uint32Array(grid.indices.length + edge.length * 6);
-  indices.set(grid.indices);
-  let at = grid.indices.length;
-  for (let index = 0; index < edge.length; index += 1) {
-    const next = (index + 1) % edge.length;
-    const a = edge[index]!;
-    const b = edge[next]!;
-    const c = base + index;
-    const d = base + next;
+  const north = base;
+  const south = base + edgeVertices;
+  const west = base + 2 * edgeVertices;
+  const east = base + 3 * edgeVertices;
+  for (let at = 0; at < edgeVertices; at += 1) {
+    const t = at / size;
+    positions.set([t + SKIRT_OFFSET, SKIRT_OFFSET], (north + at) * 2);
+    positions.set([t + SKIRT_OFFSET, 1 + SKIRT_OFFSET], (south + at) * 2);
+    positions.set([SKIRT_OFFSET, t + SIDE_SKIRT_OFFSET], (west + at) * 2);
+    positions.set([1 + SKIRT_OFFSET, t + SIDE_SKIRT_OFFSET], (east + at) * 2);
+  }
+  const gridVertex = (column: number, row: number) => row * edgeVertices + column;
+  const indices = new Uint32Array(grid.indices.length + 4 * size * 6);
+  let at = 0;
+  // Edge vertices a → b, and the skirt vertices c → d below them.
+  const wall = (a: number, b: number, c: number, d: number) => {
     indices.set([a, c, b, b, c, d], at);
     at += 6;
+  };
+  for (let step = 0; step < size; step += 1) {
+    wall(gridVertex(step, 0), gridVertex(step + 1, 0), north + step, north + step + 1);
   }
-  return { positions, indices };
+  const gridStart = at;
+  indices.set(grid.indices, at);
+  at += grid.indices.length;
+  const southStart = at;
+  for (let step = 0; step < size; step += 1) {
+    wall(gridVertex(step, size), gridVertex(step + 1, size), south + step, south + step + 1);
+  }
+  const sideStart = at;
+  for (let step = 0; step < size; step += 1) {
+    wall(gridVertex(0, step), gridVertex(0, step + 1), west + step, west + step + 1);
+    wall(gridVertex(size, step), gridVertex(size, step + 1), east + step, east + step + 1);
+  }
+  return { positions, indices, gridStart, southStart, sideStart };
+}
+
+/** A run of a tile mesh's indices: where it starts and how many. */
+export type IndexRun = readonly [start: number, count: number];
+
+/** How a tile is drawn from its mesh: the surface (the grid, and on the
+ * globe the north (south) wall of the top (bottom) tile row, which the
+ * vertex stage turns into the polar cap) and the walls that stay walls. */
+export function tileMeshRuns(
+  mesh: Pick<TileMesh, "gridStart" | "southStart" | "sideStart"> & { indices: { length: number } },
+  poles: readonly [boolean, boolean],
+): { surface: IndexRun; walls: IndexRun[] } {
+  const end = mesh.indices.length;
+  const from = poles[0] ? 0 : mesh.gridStart;
+  const to = poles[1] ? mesh.sideStart : mesh.southStart;
+  const walls: IndexRun[] = [];
+  if (from > 0) walls.push([0, from]);
+  if (to < end) walls.push([to, end - to]);
+  return { surface: [from, to - from], walls };
 }
 
 /** Mercator y of a latitude, unclamped: the globe's polar caps lie past
@@ -424,12 +491,58 @@ export function mercatorYUnclamped(latitude: number): number {
   return 0.5 - Math.log(Math.tan(Math.PI / 4 + phi / 2)) / (2 * Math.PI);
 }
 
-/** Rows of the world mesh, spaced evenly in latitude from pole to pole (a
- * hair short of each, where Mercator y is infinite), so the sphere stays
- * round at the poles and the plane is not over-tessellated at its edges. */
+/** The latitude at which Web Mercator's square ends, ±85.05113°: the rim
+ * of the globe's polar caps. */
+export const MERCATOR_LATITUDE_LIMIT = 85.0511287798066;
+
+/** The latitude Mapterhorn's DEM reaches, north and south. The rows between
+ * it and the Mercator rim hold 0 m, a cliff of some three kilometres at the
+ * edge of the Antarctic plateau, and a polar cap has no DEM of its own. */
+export const DEM_DATA_LATITUDE = 85;
+/** Where what is read from the DEM (the relief's shading, the altitude
+ * correction) starts to fade out toward `DEM_DATA_LATITUDE`; it is gone a
+ * tenth of a degree short of it, out of reach of the shading's stencil at
+ * the coarsest DEM level. */
+export const DEM_FADE_LATITUDES = [84, DEM_DATA_LATITUDE - 0.1] as const;
+
+/** The Mercator y a pole vertex of `worldMesh` carries in place of an
+ * infinite one, and the vertex stage hands its fragments: anything past
+ * [0, 1] is in a cap. */
+export const NORTH_POLE_SENTINEL = -1;
+export const SOUTH_POLE_SENTINEL = 2;
+
+/** Rows of the world mesh, spaced evenly in latitude across the Mercator
+ * square, so the sphere stays round toward the rim and the plane is not
+ * over-tessellated at its edges. */
 export function worldRowAt(rows: number): (row: number) => number {
-  const limit = 89.9;
+  const limit = MERCATOR_LATITUDE_LIMIT;
   return (row) => mercatorYUnclamped(limit - (2 * limit * row) / rows);
+}
+
+/** The globe's mesh of one world copy: `gridMesh` from rim to rim, and a fan
+ * from each rim to its pole, one pole vertex per column at a sentinel y.
+ * The same split as MapLibre's own tiles and terrain, whose caps join the
+ * rim at the same latitude: a cap fragment reads its place from the sphere
+ * (`v_sphere`), so the fan needs no rows of its own. */
+export function worldMesh(columns: number, rows: number): { positions: Float32Array; indices: Uint32Array } {
+  const grid = gridMesh(columns, rows, worldRowAt(rows));
+  const base = grid.positions.length / 2;
+  const positions = new Float32Array(grid.positions.length + 2 * columns * 2);
+  positions.set(grid.positions);
+  const indices = new Uint32Array(grid.indices.length + 2 * columns * 3);
+  indices.set(grid.indices);
+  let at = grid.indices.length;
+  for (let column = 0; column < columns; column += 1) {
+    const x = (column + 0.5) / columns;
+    const north = base + column;
+    const south = base + columns + column;
+    positions.set([x, NORTH_POLE_SENTINEL], north * 2);
+    positions.set([x, SOUTH_POLE_SENTINEL], south * 2);
+    const southRim = rows * (columns + 1) + column;
+    indices.set([column, column + 1, north, southRim, southRim + 1, south], at);
+    at += 6;
+  }
+  return { positions, indices };
 }
 
 /** Cells per side of the terrain's own tile mesh, which a layer draping

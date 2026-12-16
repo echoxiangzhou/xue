@@ -75,6 +75,42 @@ interface StripOptions {
   /** Three-gun composite plane; omitted leaves u_composite at zero. The
    * pixel is then the guns themselves, so the read-back is the colour. */
   composite?: CompositeOptions;
+  /** Latitude of the first row and degrees per row. Defaults to rows from
+   * pole to pole. */
+  firstLatitude?: number;
+  latitudeStep?: number;
+  /** The polar gap's uniforms; omitted leaves both ends off. */
+  poles?: PoleOptions;
+  /** The canvas row read back, counted from its bottom, which is the north
+   * edge of the Mercator square. Defaults to the middle. */
+  row?: number;
+  /** Make a scalar palette report itself as the vector one does: red is the
+   * index the shader looked up. */
+  ramp?: boolean;
+  /** The Mercator y the quad spans, north to south; defaults to [0, 1].
+   * Past [0, 1] the fragments are in a polar cap. */
+  quadY?: [number, number];
+  /** A terrain shadows mask (`setFieldShadow`); omitted leaves the shadows
+   * off. */
+  shadow?: ShadowOptions;
+}
+
+/** The terrain shadows' uniforms: a sunlit mask, row-major and north row
+ * first, over a Mercator rectangle (x0, y0, x1, y1). */
+interface ShadowOptions {
+  width: number;
+  height: number;
+  lit: number[];
+  rect: [number, number, number, number];
+  strength: number;
+}
+
+/** The polar gap's uniforms, in the layer's terms (`bindPoles`). */
+interface PoleOptions {
+  on: [number, number];
+  v: [number, number];
+  code?: [number, number, number, number];
+  windA?: [number, number, number, number];
 }
 
 /** RGBA of every pixel across one horizontal strip of a world copy. */
@@ -93,6 +129,13 @@ async function renderStripPixels(page: import("@playwright/test").Page, options:
       contour,
       vector,
       composite,
+      firstLatitude,
+      latitudeStep,
+      poles,
+      row,
+      ramp,
+      quadY,
+      shadow,
     }) => {
       const canvas = document.createElement("canvas");
       canvas.width = 256;
@@ -121,7 +164,8 @@ async function renderStripPixels(page: import("@playwright/test").Page, options:
 
       // One world copy across the canvas: v_mercator spans [0, 1] on both
       // axes, which is the whole Mercator square.
-      const quad = new Float32Array([0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1]);
+      const [y0, y1] = quadY;
+      const quad = new Float32Array([0, y0, 1, y0, 0, y1, 0, y1, 1, y0, 1, y1]);
       const buffer = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
       gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW);
@@ -132,9 +176,52 @@ async function renderStripPixels(page: import("@playwright/test").Page, options:
       const uniform = (name: string) => gl.getUniformLocation(program, name);
       // v_mercator is passed through untouched, so an identity matrix maps the
       // quad's [0, 1] x range onto clip space [-1, 1].
-      gl.uniformMatrix4fv(uniform("u_matrix"), false, [2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, -1, -1, 0, 1]);
-      gl.uniform2f(uniform("u_first"), firstLongitude, 90);
-      gl.uniform2f(uniform("u_step"), longitudeStep, -180 / (height - 1));
+      // The quad's y range goes onto clip space the same way.
+      const scaleY = 2 / (y1 - y0);
+      gl.uniformMatrix4fv(uniform("u_matrix"), false, [
+        2,
+        0,
+        0,
+        0,
+        0,
+        scaleY,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        -1,
+        -1 - y0 * scaleY,
+        0,
+        1,
+      ]);
+      if (shadow) {
+        const mask = gl.createTexture();
+        gl.activeTexture(gl.TEXTURE7);
+        gl.bindTexture(gl.TEXTURE_2D, mask);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        const lit = new Uint8Array(shadow.lit);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, shadow.width, shadow.height, 0, gl.RED, gl.UNSIGNED_BYTE, lit);
+        gl.uniform1i(uniform("u_shadow"), 7);
+        gl.uniform4f(uniform("u_shadow_rect"), shadow.rect[0], shadow.rect[1], shadow.rect[2], shadow.rect[3]);
+        gl.uniform1f(uniform("u_shadow_strength"), shadow.strength);
+      }
+      gl.uniform2f(uniform("u_first"), firstLongitude, firstLatitude);
+      gl.uniform2f(uniform("u_step"), longitudeStep, latitudeStep ?? -180 / (height - 1));
+      if (poles) {
+        gl.uniform2f(uniform("u_pole_on"), poles.on[0], poles.on[1]);
+        gl.uniform2f(uniform("u_pole_v"), poles.v[0], poles.v[1]);
+        const code = poles.code ?? [0, 0, 0, 0];
+        gl.uniform4f(uniform("u_pole_code"), code[0], code[1], code[2], code[3]);
+        const wind = poles.windA ?? [0, 0, 0, 0];
+        gl.uniform4f(uniform("u_pole_wind_a"), wind[0], wind[1], wind[2], wind[3]);
+        gl.uniform4f(uniform("u_pole_wind_b"), wind[0], wind[1], wind[2], wind[3]);
+      }
       gl.uniform2f(uniform("u_size"), width, height);
       gl.uniform1f(uniform("u_mix"), 0);
       gl.uniform1f(uniform("u_wrap"), wrap ? 1 : 0);
@@ -244,7 +331,7 @@ async function renderStripPixels(page: import("@playwright/test").Page, options:
       const colors = new Uint8Array(256 * 4).fill(255);
       // In magnitude mode the palette reports itself: red is the index, so a
       // read-back pixel says which speed fraction the shader looked up.
-      if (vector) for (let index = 0; index < 256; index += 1) colors[index * 4] = index;
+      if (vector || ramp) for (let index = 0; index < 256; index += 1) colors[index * 4] = index;
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, colors);
       gl.uniform1i(uniform("u_palette"), 2);
 
@@ -254,8 +341,8 @@ async function renderStripPixels(page: import("@playwright/test").Page, options:
       gl.drawArrays(gl.TRIANGLES, 0, 6);
 
       const pixels = new Uint8Array(canvas.width * 4);
-      // One row through the middle of the band.
-      gl.readPixels(0, canvas.height / 2, canvas.width, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      // One row through the middle of the band, unless the test names one.
+      gl.readPixels(0, row ?? canvas.height / 2, canvas.width, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
       return Array.from({ length: canvas.width }, (_, x) => [
         pixels[x * 4]!,
         pixels[x * 4 + 1]!,
@@ -276,6 +363,13 @@ async function renderStripPixels(page: import("@playwright/test").Page, options:
       contour: options.contour ?? null,
       vector: options.vector ?? null,
       composite: options.composite ?? null,
+      firstLatitude: options.firstLatitude ?? 90,
+      latitudeStep: options.latitudeStep ?? null,
+      poles: options.poles ?? null,
+      row: options.row ?? null,
+      ramp: options.ramp ?? false,
+      quadY: options.quadY ?? [0, 1],
+      shadow: options.shadow ?? null,
     },
   );
 }
@@ -960,4 +1054,81 @@ test("the shader and the CPU find a projected grid's cells in the same place", a
   // The view holds the footprint and ground outside it.
   expect(painted).toBeGreaterThan(1000);
   expect(blank).toBeGreaterThan(1000);
+});
+
+// A grid whose rows stop at 50°: four rows 100/3 degrees apart, so the
+// north pole sits at v = ((90 - 50) / (-100 / 3) + 0.5) / 4 = -0.175, past
+// the texture's top edge. The bottom canvas row is the north edge of the
+// Mercator square, about 84° N, most of the way from the grid to the pole.
+const GAP_LATITUDES = { firstLatitude: 50, latitudeStep: -100 / 3 } as const;
+const NORTH_POLE_V = (40 / (-100 / 3) + 0.5) / GRID_HEIGHT;
+/** v at the bottom canvas row's centre (Mercator y 1/32), and how far that
+ * is from the grid's edge (v = 0) toward the pole. */
+const GAP_FRACTION = (() => {
+  const latitude = (2 * Math.atan(Math.exp((0.5 - 1 / 32) * 2 * Math.PI)) - Math.PI / 2) * (180 / Math.PI);
+  const v = ((latitude - 50) / (-100 / 3) + 0.5) / GRID_HEIGHT;
+  return v / NORTH_POLE_V;
+})();
+
+test("the polar gap runs from the outermost row to the pole's value", async ({ page }) => {
+  const base = { wrap: true, cover: [0, 1, 0, 1] as [number, number, number, number], ...GAP_LATITUDES, row: 0 };
+  // Off, the gap has no data and is not painted.
+  const off = await renderStripPixels(page, { ...base, columnCodes: Array(GRID_WIDTH).fill(100) });
+  expect(off.every((pixel) => pixel[3] === 0)).toBe(true);
+  const on = await renderStripPixels(page, {
+    ...base,
+    ramp: true,
+    columnCodes: Array(GRID_WIDTH).fill(100),
+    poles: { on: [1, 0], v: [NORTH_POLE_V, 2], code: [200 / 255, 0, 200 / 255, 0] },
+  });
+  const expected = 100 + (200 - 100) * GAP_FRACTION;
+  for (const pixel of on) {
+    expect(pixel[3]).toBe(255);
+    expect(Math.abs(pixel[0]! - expected)).toBeLessThanOrEqual(2);
+  }
+});
+
+test("a wind keeps its speed across the polar gap when the ring and the pole agree", async ({ page }) => {
+  // A uniform 6 m/s flow over the pole, toward 0° in the pole's tangent
+  // plane: at each column's longitude it is u = -6 sin λ, v = -6 cos λ (the
+  // east and north of polar.ts::poleBasis). The pole carries the same
+  // vector; mixed in the wrong basis, the two would cancel part way.
+  const offset = -10;
+  const scale = 0.1;
+  const cells = Array.from({ length: GRID_WIDTH }, (_, column) => {
+    const lambda = ((-180 + column * 45) * Math.PI) / 180;
+    const code = (value: number) => Math.round((value - offset) / scale);
+    return [code(-6 * Math.sin(lambda)), code(-6 * Math.cos(lambda))] as [number, number];
+  });
+  const pixels = await renderStripPixels(page, {
+    wrap: true,
+    cover: [0, 1, 0, 1],
+    ...GAP_LATITUDES,
+    row: 0,
+    vector: { offset: [offset, offset], scale: [scale, scale], max: 12, cells },
+    poles: { on: [1, 0], v: [NORTH_POLE_V, 2], windA: [6, 0, 0, 0] },
+  });
+  // Column centres, where the ring's sample is that column's own vector:
+  // 6 m/s of 12 is the palette's middle.
+  for (let column = 0; column < GRID_WIDTH; column += 1) {
+    const pixel = pixels[column * 32]!;
+    expect(pixel[3]).toBe(255);
+    expect(Math.abs(pixel[0]! - 127.5)).toBeLessThanOrEqual(4);
+  }
+});
+
+test("a polar cap reads the shadow mask at the rim along its meridian", async ({ page }) => {
+  // A mask of polar night over the whole Mercator square, strength one
+  // half: a cap past the north rim (Mercator y below 0) stays in the night
+  // the rim is in rather than lighting up where the mask ends.
+  const shadow: ShadowOptions = { width: 2, height: 2, lit: [0, 0, 0, 0], rect: [0, 0, 1, 1], strength: 0.5 };
+  const cap = await renderStripPixels(page, { wrap: true, cover: [0, 1, 0, 1], quadY: [-0.5, 0], shadow });
+  const plane = await renderStripPixels(page, { wrap: true, cover: [0, 1, 0, 1], shadow });
+  for (const [red, , , alpha] of cap) {
+    expect(alpha).toBe(255);
+    expect(red).toBeGreaterThanOrEqual(126);
+    expect(red).toBeLessThanOrEqual(129);
+  }
+  // The same darkening as on the square itself.
+  expect(cap[128]![0]).toBe(plane[128]![0]);
 });

@@ -112,6 +112,12 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
         "fetch the airport METAR and TAF caches and write one airport/YYYY/MM/DD/airport.<round>/ index, its history.jsonl and the pointer",
     ),
     (
+        "airport-climate-build",
+        "xuebuild.airport.commands",
+        "fetch whole years of METAR temperatures at the airports with a page and write one "
+        "airport-climate/airport-climate.<years>/ index, its station store and the pointer",
+    ),
+    (
         "nexrad-build",
         "xuebuild.nexrad.commands",
         "fetch the WSR-88D sweeps newer than the live window and write one nexrad.<round>/ (a polar store per "
@@ -205,6 +211,13 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
         "turn an ERA5 hourly single-levels window from the Copernicus Climate Data Store into the "
         "per-variable CF NetCDF series the era5 source converts: era5.<start>.<variable>.nc for the 2 m "
         "temperature and dew point, the 10 m wind and the hourly gust maximum",
+    ),
+    (
+        "era5-annual",
+        "xuebuild.era5.commands",
+        "write the ERA5 annual mean 2 m temperature anomaly of a run of years as a showcase case (stores, "
+        "manifest and catalog row, straight from the codes) from a Zarr array of monthly means, and its area "
+        "means as the shell's record module",
     ),
     (
         "cams-series",

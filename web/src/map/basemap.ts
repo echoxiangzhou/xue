@@ -2,14 +2,24 @@
 // each field, the relief's hillshade and the coastline, and the property
 // diff that moves the map onto a fresh build without `map.setStyle`.
 import { layers as basemapLayers, namedFlavor } from "@protomaps/basemaps";
-import type { Map as MaplibreMap, MapOptions } from "maplibre-gl";
+import type {
+  GetResourceResponse,
+  Map as MaplibreMap,
+  MapOptions,
+  RasterDEMTileSource,
+  RequestParameters,
+} from "maplibre-gl";
+import { AJAXError, addProtocol } from "maplibre-gl";
 import { type GroundId, variableSpec } from "../data/variables";
 import { pmtilesSourceUrl, registerPmtilesProtocol } from "../products/alerts/pmtiles";
 import { dataBaseUrl } from "../site/site";
+import { isGlobeProjection } from "../render/projection";
 import { basemapLang } from "../ui/i18n/i18n";
 import { isDark, onPaper } from "../ui/theme";
+import { lightInk, lightTone } from "../ui/tokens";
+import { COASTLINE_FILTER, refineCoast } from "./coast";
 import { TERRAIN_ATTRIBUTION, TERRAIN_MESH_SOURCE, TERRAIN_SOURCE } from "./terrain/terrain";
-import { TERRAIN_DETAIL_MAX_ZOOM, TERRAIN_DETAIL_TILES } from "./terrain/terrainprotocol";
+import { TERRAIN_DETAIL_MAX_ZOOM, TERRAIN_DETAIL_TILES, TERRAIN_SHADE_TILES } from "./terrain/terrainprotocol";
 
 interface BasemapTones {
   ocean: string;
@@ -53,16 +63,23 @@ const PAPER_GROUND: BasemapTones = {
  * chrome floating over a dark map. Drizzle, the faintest wind and a 5 dBZ
  * edge read weaker on white than on the dark slate — the accepted cost of
  * one palette serving both themes (see PRECIPITATION_STOPS in palettes.ts).
- * The lines keep their chart stock: contours are a weather chart, and the
- * warm sheet is the design's own paper for one. */
-const GROUND_TONES: Record<GroundId, { dark: BasemapTones; light: BasemapTones }> = {
-  coat: { dark: { ocean: "#0b1826", land: "#182c3d" }, light: PAPER_GROUND },
-  slate: { dark: { ocean: "#16344a", land: "#28495f" }, light: PAPER_GROUND },
-  wind: { dark: { ocean: "#0e2131", land: "#1d3849" }, light: PAPER_GROUND },
-  solar: { dark: { ocean: "#0d1b2b", land: "#1c3242" }, light: PAPER_GROUND },
-  radar: { dark: { ocean: "#0c1a26", land: "#1a2f3d" }, light: PAPER_GROUND },
-  chart: { dark: { ocean: "#101f2c", land: "#22384a" }, light: { ocean: "#dcd6c8", land: "#c9c2b2" } },
+ * The lines keep a chart stock of their own (`chartStock`): contours are a
+ * weather chart, and a chart is drawn on a sheet a step darker than the
+ * page. */
+const DARK_GROUNDS: Record<GroundId, BasemapTones> = {
+  coat: { ocean: "#0b1826", land: "#182c3d" },
+  slate: { ocean: "#16344a", land: "#28495f" },
+  wind: { ocean: "#0e2131", land: "#1d3849" },
+  solar: { ocean: "#0d1b2b", land: "#1c3242" },
+  radar: { ocean: "#0c1a26", land: "#1a2f3d" },
+  chart: { ocean: "#101f2c", land: "#22384a" },
 };
+
+/** The light chart's sheet: two tones of the paper taken toward the ink, the
+ * land the darker. Read at each use, since the pair lives in the stylesheet. */
+function chartStock(): BasemapTones {
+  return { ocean: lightTone(0.86), land: lightTone(0.77) };
+}
 
 /** The printed chart's ground, whatever the field: white land and pale blue
  * water, the way a printed weather map reads, so the field and the lines
@@ -75,7 +92,8 @@ export function currentBasemapTheme(): BasemapTones {
   if (onPaper) return PRINT_GROUND;
   const id = document.body.dataset.variable;
   const ground = (id === undefined ? null : variableSpec(id)?.ground) ?? "coat";
-  return isDark ? GROUND_TONES[ground].dark : GROUND_TONES[ground].light;
+  if (isDark) return DARK_GROUNDS[ground];
+  return ground === "chart" ? chartStock() : PAPER_GROUND;
 }
 
 /** Relative luminance of a `#rrggbb` tone. */
@@ -166,6 +184,72 @@ function localBasemapPmtilesUrl(): string {
   const base = typeof window !== "undefined" ? window.location.href : "http://localhost/";
   const archive = new URL(`${dataBaseUrl()}basemap/world.pmtiles`, base).href;
   return pmtilesSourceUrl(archive);
+}
+
+/** The vector tiles reach the map through this protocol, which fetches
+ * them from `BASEMAP_TILES` and rewrites the coast of the tiles that need
+ * it (`coast.ts`): high latitudes below z6, and the globe's southern rim. */
+const BASEMAP_PROTOCOL = "basemap";
+const BASEMAP_ADDRESS = new RegExp(`^${BASEMAP_PROTOCOL}://(\\d+)/(\\d+)/(\\d+)$`);
+
+async function fetchBasemapTile(z: number, x: number, y: number, signal: AbortSignal): Promise<Response> {
+  const url = BASEMAP_TILES.replace("{z}", String(z)).replace("{x}", String(x)).replace("{y}", String(y));
+  const response = await fetch(url, { signal });
+  if (!response.ok) throw new AJAXError(response.status, response.statusText, url, await response.blob());
+  return response;
+}
+
+async function loadBasemapTile(
+  params: RequestParameters,
+  abortController: AbortController,
+): Promise<GetResourceResponse<ArrayBuffer>> {
+  const match = BASEMAP_ADDRESS.exec(params.url);
+  if (!match) throw new Error(`not a basemap tile address: ${params.url}`);
+  const [z, x, y] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const { signal } = abortController;
+  const response = fetchBasemapTile(z, x, y, signal);
+  const fetchChild = async (cz: number, cx: number, cy: number) =>
+    (await fetchBasemapTile(cz, cx, cy, signal)).arrayBuffer();
+  const [head, data] = await Promise.all([
+    response,
+    refineCoast(
+      response.then((parent) => parent.arrayBuffer()),
+      z,
+      x,
+      y,
+      fetchChild,
+    ),
+  ]);
+  return {
+    data,
+    cacheControl: head.headers.get("cache-control"),
+    expires: head.headers.get("expires"),
+  };
+}
+
+/** Before a map is built from `buildBasemapStyle`. */
+export function registerBasemapProtocol(): void {
+  addProtocol(BASEMAP_PROTOCOL, loadBasemapTile);
+}
+
+/** The hillshade's tiles for the map's projection: on the globe the polar
+ * rows eased level (`polarrelief.ts`), whose last texel row MapLibre's cap
+ * stretches to the pole; on the plane, where no cap is drawn, the tiles as
+ * they are, as the style builds them. Swapping the address reloads the
+ * source, which a switch of projection redraws anyway. */
+export function syncHillshadeTiles(map: MaplibreMap): void {
+  const source = map.getSource<RasterDEMTileSource>(TERRAIN_SOURCE);
+  if (!source) return;
+  const tiles = isGlobeProjection(map) ? TERRAIN_SHADE_TILES : TERRAIN_DETAIL_TILES;
+  if (source.tiles?.[0] === tiles[0]) return;
+  source.setTiles(tiles);
+}
+
+/** Keep the hillshade's tiles on the projection (`syncHillshadeTiles`). */
+export function followProjectionWithHillshade(map: MaplibreMap): void {
+  map.on("projectiontransition", () => syncHillshadeTiles(map));
+  map.on("style.load", () => syncHillshadeTiles(map));
+  syncHillshadeTiles(map);
 }
 
 // maplibre-gl 6 does not re-export the style-spec types; take the style
@@ -260,10 +344,12 @@ export function buildBasemapStyle(): BasemapStyle {
     glyphs: `${BASEMAP_ASSETS}/fonts/{fontstack}/{range}.pbf`,
     sprite: `${BASEMAP_ASSETS}/sprites/v4/${flavorName}`,
     sources: {
+      // A configured tile template goes through the basemap protocol, which
+      // rewrites the coast; without one, the self-hosted PMTiles archive.
       protomaps: BASEMAP_TILES
         ? {
             type: "vector",
-            tiles: [BASEMAP_TILES],
+            tiles: [`${BASEMAP_PROTOCOL}://{z}/{x}/{y}`],
             maxzoom: 15,
             attribution: "Protomaps © OpenStreetMap contributors",
           }
@@ -445,11 +531,11 @@ function withCoastline(layers: BasemapStyle["layers"]): BasemapStyle["layers"] {
     type: "line",
     source: "protomaps",
     "source-layer": "earth",
-    filter: ["==", "$type", "Polygon"],
+    filter: COASTLINE_FILTER as unknown as LineLayer["filter"],
     layout: { "line-join": "round", "line-cap": "round" },
     // The color is the ground's ink, set by `applyBasemapInk`; this is only
     // what the layer carries until the style has loaded.
-    paint: { "line-color": "rgba(27, 26, 23, 0.6)", "line-width": COASTLINE_WIDTH },
+    paint: { "line-color": lightInk(0.6), "line-width": COASTLINE_WIDTH },
   };
   const at = layers.findIndex((layer) => layer.id === "boundaries_country");
   if (at < 0) throw new Error("basemap style has no boundaries_country layer");

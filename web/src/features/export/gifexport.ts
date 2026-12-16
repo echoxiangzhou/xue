@@ -1,5 +1,5 @@
 import type { Map as MaplibreMap } from "maplibre-gl";
-
+import { lightPaper } from "../../ui/tokens";
 import type { GifWorkerRequest, GifWorkerResponse } from "./gif.worker";
 import type { Mp4SizeId } from "./mp4export";
 
@@ -96,19 +96,25 @@ export function gifFrameWindow(count: number, current: number, max = GIF_MAX_FRA
   return Array.from({ length }, (_, offset) => start + offset);
 }
 
-/** `xue-gfs-prate-sfc-20261005t1200z.gif`: the code line and the first
- * frame's valid time, in characters every file system takes. */
-export function exportFileName(code: string, validTime: number, extension: string): string {
-  const slug = code
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
-  const stamp = new Date(validTime).toISOString().slice(0, 16).replace(/[-:]/g, "").toLowerCase();
-  return `weather-${slug || "map"}-${stamp}z.${extension}`;
+/** `weather-gfs-prate-sfc-20261005t1200z.gif`: the code line and the first
+ * frame's valid time, in characters every file system takes. A frame of a
+ * record of years has no valid time, and `stamp` is its year as text:
+ * `weather-era5-tmp-2m-1979.gif`. */
+export function exportFileName(code: string, stamp: number | string, extension: string): string {
+  const slug = (text: string): string =>
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+  const named =
+    typeof stamp === "number"
+      ? `${new Date(stamp).toISOString().slice(0, 16).replace(/[-:]/g, "").toLowerCase()}z`
+      : slug(stamp);
+  return `weather-${slug(code) || "map"}-${named}.${extension}`;
 }
 
-export function gifFileName(code: string, validTime: number): string {
-  return exportFileName(code, validTime, "gif");
+export function gifFileName(code: string, stamp: number | string): string {
+  return exportFileName(code, stamp, "gif");
 }
 
 /** The captured size: the canvas's own pixels, scaled down to the cap. */
@@ -267,7 +273,7 @@ function captionInk(context: CanvasRenderingContext2D): { ink: string; halo: str
     ? hex.slice(1).map((part) => Number.parseInt(part, 16))
     : (ink.match(/[\d.]+/g) ?? []).map(Number);
   const light = 0.2126 * r + 0.7152 * g + 0.0722 * b > 128;
-  return { ink, halo: light ? "rgba(0, 0, 0, 0.75)" : "rgba(243, 239, 230, 0.95)" };
+  return { ink, halo: light ? "rgba(0, 0, 0, 0.75)" : lightPaper(0.95) };
 }
 
 /** The subtitle, centred over the stamp strip with its foot at `bottom`:

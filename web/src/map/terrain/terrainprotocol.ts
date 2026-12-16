@@ -1,5 +1,6 @@
 import type { GetResourceResponse, RequestParameters } from "maplibre-gl";
 import { AJAXError, addProtocol } from "maplibre-gl";
+import { levelPolarTile } from "./polarrelief";
 import { TERRAIN_MAX_ZOOM, terrainTileUrl } from "./terrain";
 import { TERRAIN_COVERAGE_CELL_ZOOM, TERRAIN_COVERAGE_CELLS } from "./terraincoverage";
 
@@ -23,6 +24,14 @@ import { TERRAIN_COVERAGE_CELL_ZOOM, TERRAIN_COVERAGE_CELLS } from "./terraincov
 
 const TERRAIN_PROTOCOL = "mapterhorn";
 export const TERRAIN_DETAIL_TILES = [`${TERRAIN_PROTOCOL}://{z}/{x}/{y}`];
+/** The same tiles under another address, which the hillshade reads on the
+ * globe only (`syncHillshadeTiles` in basemap.ts): the top and bottom tile
+ * rows come back with their polar rim eased level (`polarrelief.ts`), every
+ * other tile as it is. The flat map keeps the plain address, so its
+ * hillshade is drawn from the tiles as they are; the 3D terrain reads its
+ * own source, which never sees the eased copy. */
+const SHADE_PROTOCOL = "mapterhorn-shade";
+export const TERRAIN_SHADE_TILES = [`${SHADE_PROTOCOL}://{z}/{x}/{y}`];
 
 let deepestZoomByCell: Map<string, number> | null = null;
 
@@ -53,7 +62,7 @@ export function terrainTileCovered(zoom: number, x: number, y: number): boolean 
   return deepest !== undefined && zoom <= deepest;
 }
 
-const ADDRESS = new RegExp(`^${TERRAIN_PROTOCOL}://(\\d+)/(\\d+)/(\\d+)$`);
+const ADDRESS = new RegExp(`^(?:${TERRAIN_PROTOCOL}|${SHADE_PROTOCOL})://(\\d+)/(\\d+)/(\\d+)$`);
 
 async function loadTerrainTile(
   params: RequestParameters,
@@ -73,6 +82,19 @@ async function loadTerrainTile(
   };
 }
 
+async function loadShadeTile(
+  params: RequestParameters,
+  abortController: AbortController,
+): Promise<GetResourceResponse<ArrayBuffer | ImageBitmap>> {
+  const response = await loadTerrainTile(params, abortController);
+  const match = ADDRESS.exec(params.url)!;
+  const [zoom, y] = [Number(match[1]), Number(match[3])];
+  const north = y === 0;
+  if (!north && y !== 2 ** zoom - 1) return response;
+  return { ...response, data: await levelPolarTile(response.data, zoom, y, north) };
+}
+
 export function registerTerrainProtocol(): void {
   addProtocol(TERRAIN_PROTOCOL, loadTerrainTile);
+  addProtocol(SHADE_PROTOCOL, loadShadeTile);
 }

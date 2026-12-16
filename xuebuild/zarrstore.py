@@ -78,6 +78,12 @@ of a few KB, where a 4 x 4 block costs four times the index for a third of
 the payload and a 16 x 16 one quadruples the payload for a quarter of the
 index."""
 
+SERIES_SHARD_CODES = 250_000_000
+"""The most codes one shard of a series array holds; a larger array is cut
+into bands of rows (docs/zarr-profile.md, "Series store"). A CDN caches no
+object over 512 MB (``columnbuild.MAX_OBJECT_BYTES``), and a shard compresses
+to at most about its codes' size, two bytes each on a widened variable."""
+
 ZSTD_LEVEL = zstdcli.DEFAULT_LEVEL
 DELTA_CODEC = "xue.delta"
 INDEX_LOCATIONS = ("start", "end")
@@ -88,8 +94,9 @@ zarrita reads only that form; ``start`` lets a reader that already has the
 object length find the index with the first request."""
 
 _EMPTY_ENTRY = 0xFFFFFFFFFFFFFFFF
-"""The shard index's marker for an inner chunk that was never written; the
-export writes every chunk, so it never appears, but a reader honours it."""
+"""The shard index's marker for an inner chunk that was never written: on a
+store this export writes, only a block wholly past the grid in the last band
+of a series array."""
 _INDEX_ENTRY = struct.Struct("<QQ")
 _INDEX_CHECKSUM = struct.Struct("<I")
 _DIMENSIONS = ("time", "latitude", "longitude")
@@ -148,13 +155,16 @@ class ArrayGeometry:
     grid*, rounded up to a whole number of inner chunks along each axis
     because the sharding codec requires it — 721 rows of 52 become 728, an
     axis of 121 frames becomes 126 — and the chunk grid is allowed to run
-    past the array's shape. The exporter writes **one shard per array**:
+    past the array's shape. The exporter writes **one shard per array**,
+    but for a series array too large for one object
+    (:func:`series_band_rows`):
     ``shard_frames`` is the whole axis rounded up, and the shard's inner
     chunks are the time chunks in order, each one the bundle's tiles in the
     bundle's row-major order — so a time chunk is one contiguous run of the
     object, as a group is in the container. A reader takes ``shard_frames``
     from the array's own chunk shape and handles any multiple of the time
-    chunk, so a store cut one shard per time chunk still reads.
+    chunk, so a store cut one shard per time chunk still reads; and
+    ``shard_tile_rows`` likewise, so an array cut into bands of rows reads.
     """
 
     frame_count: int
@@ -166,6 +176,8 @@ class ArrayGeometry:
     shard_frames: int | None = None
     """Frames per shard; ``None`` is the whole axis, rounded up to whole
     time chunks."""
+    shard_tile_rows: int | None = None
+    """Tile rows per shard; ``None`` is all of them, one band."""
 
     def __post_init__(self) -> None:
         if self.shard_frames is None:
@@ -173,6 +185,11 @@ class ArrayGeometry:
         assert self.shard_frames is not None
         if self.shard_frames <= 0 or self.shard_frames % self.time_chunk:
             raise BundleError("a shard must hold a whole number of time chunks")
+        if self.shard_tile_rows is None:
+            object.__setattr__(self, "shard_tile_rows", self.tile_rows)
+        assert self.shard_tile_rows is not None
+        if not 1 <= self.shard_tile_rows <= self.tile_rows:
+            raise BundleError("a shard must hold a whole number of the grid's tile rows")
 
     @property
     def tile_rows(self) -> int:
@@ -200,15 +217,27 @@ class ArrayGeometry:
         return self.shard_frames // self.time_chunk
 
     @property
+    def shard_bands(self) -> int:
+        """Bands of rows the grid is cut into: one where a shard spans it."""
+        assert self.shard_tile_rows is not None
+        return -(-self.tile_rows // self.shard_tile_rows)
+
+    @property
     def shard_count(self) -> int:
+        """Shards of the array, over the axis and the bands."""
         assert self.shard_frames is not None
-        return -(-self.frame_count // self.shard_frames)
+        return -(-self.frame_count // self.shard_frames) * self.shard_bands
+
+    @property
+    def tiles_per_band(self) -> int:
+        assert self.shard_tile_rows is not None
+        return self.shard_tile_rows * self.tile_columns
 
     @property
     def chunks_per_shard(self) -> int:
-        """Inner chunks a shard indexes: every time chunk of every tile,
-        whether or not the axis reaches it."""
-        return self.time_chunks_per_shard * self.tile_count
+        """Inner chunks a shard indexes: every time chunk of every tile of
+        its band, whether or not the axis and the grid reach it."""
+        return self.time_chunks_per_shard * self.tiles_per_band
 
     @property
     def shard_index_bytes(self) -> int:
@@ -217,15 +246,22 @@ class ArrayGeometry:
 
     @property
     def shard_shape(self) -> tuple[int, int, int]:
-        assert self.shard_frames is not None
-        return self.shard_frames, self.tile_rows * self.tile_height, self.tile_columns * self.tile_width
+        assert self.shard_frames is not None and self.shard_tile_rows is not None
+        return self.shard_frames, self.shard_tile_rows * self.tile_height, self.tile_columns * self.tile_width
 
-    def shard_of(self, time_chunk: int) -> tuple[int, int]:
-        """The shard holding a time chunk, and the position of that time
-        chunk's first tile in the shard's index (row-major over the inner
-        chunk grid: time chunk, then tile)."""
-        shard, within = divmod(time_chunk, self.time_chunks_per_shard)
-        return shard, within * self.tile_count
+    def shard_of(self, time_chunk: int, tile: int = 0) -> tuple[int, int]:
+        """The shard holding a tile of a time chunk, and the inner chunk's
+        position in the shard's index (row-major over the shard's chunk grid:
+        time chunk, then tile). Shards are numbered along the axis and,
+        within it, band by band."""
+        along_axis, within = divmod(time_chunk, self.time_chunks_per_shard)
+        band, position = divmod(tile, self.tiles_per_band)
+        return along_axis * self.shard_bands + band, within * self.tiles_per_band + position
+
+    def shard_path(self, shard: int) -> str:
+        """A shard's object, relative to its array."""
+        along_axis, band = divmod(shard, self.shard_bands)
+        return f"c/{along_axis}/{band}/0"
 
     @property
     def inner_shape(self) -> tuple[int, int, int]:
@@ -266,6 +302,8 @@ class ArrayGeometry:
             raise BundleError("sharding codec has no inner chunk shape")
         if int(chunk_shape[0]) <= 0 or int(chunk_shape[0]) % int(inner[0]):
             raise BundleError("outer chunk shape is not a whole number of time chunks")
+        if int(chunk_shape[1]) <= 0 or int(chunk_shape[1]) % int(inner[1]):
+            raise BundleError("outer chunk shape is not a whole number of tile rows")
         geometry = cls(
             frame_count=int(shape[0]),
             height=int(shape[1]),
@@ -274,6 +312,7 @@ class ArrayGeometry:
             tile_width=int(inner[2]),
             time_chunk=int(inner[0]),
             shard_frames=int(chunk_shape[0]),
+            shard_tile_rows=int(chunk_shape[1]) // int(inner[1]),
         )
         if list(geometry.shard_shape) != [int(value) for value in chunk_shape]:
             raise BundleError("outer chunk shape is not whole time chunks of whole tiles")
@@ -373,21 +412,25 @@ def _delta_decode(stored: np.ndarray) -> np.ndarray:
     return np.cumsum(stored, axis=0, dtype=stored.dtype)
 
 
-def _pack_shard(payloads: list[bytes], index_location: str) -> bytes:
+def _pack_shard(payloads: list[bytes], index_location: str, chunk_count: int | None = None) -> bytes:
     """One shard: the inner chunks back to back, plus the index.
 
     The index is one ``(offset, nbytes)`` pair of little-endian ``uint64``
     per inner chunk in row-major inner-chunk order — time chunk by time
     chunk, the bundle's tile order within each — followed by the CRC-32C of
     those pairs. Offsets are from the start of the shard, so with the index
-    at the start they begin after it.
+    at the start they begin after it. ``chunk_count`` is how many inner
+    chunks the index names where that is more than the payloads: the rest
+    were never written.
     """
-    index_length = _INDEX_ENTRY.size * len(payloads) + _INDEX_CHECKSUM.size
+    chunk_count = len(payloads) if chunk_count is None else chunk_count
+    index_length = _INDEX_ENTRY.size * chunk_count + _INDEX_CHECKSUM.size
     cursor = index_length if index_location == "start" else 0
     entries = bytearray()
     for payload in payloads:
         entries += _INDEX_ENTRY.pack(cursor, len(payload))
         cursor += len(payload)
+    entries += _INDEX_ENTRY.pack(_EMPTY_ENTRY, _EMPTY_ENTRY) * (chunk_count - len(payloads))
     index = bytes(entries) + _INDEX_CHECKSUM.pack(crc32c(bytes(entries)))
     body = b"".join(payloads)
     return index + body if index_location == "start" else body + index
@@ -425,14 +468,11 @@ class _ShardWriter:
             self._file.write(payload)
 
     def close(self) -> int:
-        """Write the index and return the shard's length."""
-        if self.count != self.chunk_count:
-            if self._file is not None:
-                self._file.close()
-            raise AssertionError("shard payload count disagrees with the geometry")
+        """Write the index and return the shard's length. The inner chunks
+        not handed over are the shape's last ones and were never written."""
         if self._file is None:
-            return _write(self.path, _pack_shard(self._buffered, self.index_location))
-        entries = bytes(self._entries)
+            return _write(self.path, _pack_shard(self._buffered, self.index_location, self.chunk_count))
+        entries = bytes(self._entries) + _INDEX_ENTRY.pack(_EMPTY_ENTRY, _EMPTY_ENTRY) * (self.chunk_count - self.count)
         index = entries + _INDEX_CHECKSUM.pack(crc32c(entries))
         self._file.write(index)
         self._file.close()
@@ -743,8 +783,8 @@ def _write_array(
     bundle: str | None = None,
     dimensions: tuple[str, str, str] = _DIMENSIONS,
 ) -> tuple[int, int]:
-    """One variable's array: its metadata and its one shard. Returns bytes
-    and inner chunks written. ``series`` reads the source a block row at a
+    """One variable's array: its metadata and its shards, one per band of
+    rows. Returns bytes and inner chunks written. ``series`` reads the source a block row at a
     time, the way a series geometry's thousands of tiny blocks want. ``bundle``
     and ``dimensions`` are a shared store's (:func:`write_bundle_arrays`)."""
     predictor = source.predictor(name)
@@ -769,36 +809,54 @@ def _write_array(
             )
         ),
     )
-    if geometry.shard_count != 1:
-        raise AssertionError("the exporter writes one shard per array")
+    if geometry.shard_count != geometry.shard_bands or (geometry.shard_bands != 1 and not series):
+        raise AssertionError("the exporter writes one shard per array, or one per band of a series array")
+    assert geometry.shard_tile_rows is not None
     chunks = 0
-    shard = _ShardWriter(array_dir / "c" / "0" / "0" / "0", geometry.chunks_per_shard, index_location)
-    # A series geometry's one time chunk is cut a block row at a time; the
-    # payloads still arrive in the tile order the index names them in.
-    for step in range(geometry.tile_rows if series else geometry.time_chunks):
-        blocks = (
-            source.series_blocks(name, geometry, step)
-            if series
-            else source.tile_blocks(name, geometry, geometry.frames(step))
-        )
-        stored = [_pad_block(block, geometry, nodata) for block in blocks]
-        del blocks
-        if use_delta:
-            stored = [_delta_encode(block) for block in stored]
-        payloads = list(executor.map(_compress_block, stored))
-        del stored
-        shard.extend(payloads)
-        chunks += len(payloads)
-    # The axis rounded up to whole time chunks: the index names every inner
-    # chunk of the shard's shape, and a time chunk past the axis is padding
-    # the exporter still stores (at the fill value, a few bytes each).
-    nodata_block = _compress_block(np.full(geometry.inner_shape, nodata, dtype=dtype))
-    shard.extend([nodata_block] * max(0, geometry.chunks_per_shard - shard.count))
-    written += shard.close()
+    for band in range(geometry.shard_bands):
+        first = band * geometry.shard_tile_rows
+        rows = range(first, min(first + geometry.shard_tile_rows, geometry.tile_rows))
+        shard = _ShardWriter(array_dir / geometry.shard_path(band), geometry.chunks_per_shard, index_location)
+        # A series geometry's one time chunk is cut a block row at a time; the
+        # payloads still arrive in the tile order the index names them in.
+        for step in rows if series else range(geometry.time_chunks):
+            blocks = (
+                source.series_blocks(name, geometry, step)
+                if series
+                else source.tile_blocks(name, geometry, geometry.frames(step))
+            )
+            stored = [_pad_block(block, geometry, nodata) for block in blocks]
+            del blocks
+            if use_delta:
+                stored = [_delta_encode(block) for block in stored]
+            payloads = list(executor.map(_compress_block, stored))
+            del stored
+            shard.extend(payloads)
+        if shard.count != geometry.time_chunks * len(rows) * geometry.tile_columns:
+            raise AssertionError("shard payload count disagrees with the geometry")
+        chunks += shard.count
+        written += shard.close()
     return written, chunks
 
 
-def _store_geometry(source: CodesSource, series: bool, block: tuple[int, int] | None) -> ArrayGeometry:
+def series_band_rows(
+    frame_count: int, height: int, width: int, block: tuple[int, int], shard_codes: int = SERIES_SHARD_CODES
+) -> int:
+    """Block rows per shard of a series array: the fewest equal bands of at
+    most ``shard_codes`` codes each, padding included (docs/zarr-profile.md,
+    "Series store"). The codes are counted whatever their width, so every
+    array of a store is cut the same way."""
+    block_width, block_height = block
+    block_rows = -(-height // block_height)
+    shard_width = -(-width // block_width) * block_width
+    fit = max(1, shard_codes // (frame_count * block_height * shard_width))
+    bands = -(-block_rows // fit)
+    return -(-block_rows // bands)
+
+
+def _store_geometry(
+    source: CodesSource, series: bool, block: tuple[int, int] | None, shard_codes: int = SERIES_SHARD_CODES
+) -> ArrayGeometry:
     if series:
         block = block or SERIES_BLOCK
         if len(block) != 2 or block[0] < 1 or block[1] < 1:
@@ -810,6 +868,7 @@ def _store_geometry(source: CodesSource, series: bool, block: tuple[int, int] | 
             tile_height=block[1],
             tile_width=block[0],
             time_chunk=source.frame_count,
+            shard_tile_rows=series_band_rows(source.frame_count, source.height, source.width, block, shard_codes),
         )
     tile_width, tile_height = source.tile
     return ArrayGeometry(
@@ -830,6 +889,7 @@ def write_store(
     executor: ThreadPoolExecutor | None = None,
     series: bool = False,
     block: tuple[int, int] | None = None,
+    shard_codes: int = SERIES_SHARD_CODES,
 ) -> ExportReport:
     """Write the Zarr v3 store of one bundle from a :class:`CodesSource`.
 
@@ -841,11 +901,12 @@ def write_store(
 
     ``series`` cuts the other access pattern instead (docs/zarr-profile.md,
     "Series store"): one inner chunk is the whole time axis of one ``block``
-    spatial block, so a cell's series is one chunk.
+    spatial block, so a cell's series is one chunk. ``shard_codes`` bounds
+    its shards (:func:`series_band_rows`).
     """
     if index_location not in INDEX_LOCATIONS:
         raise ConversionError(f"index location must be one of {', '.join(INDEX_LOCATIONS)}, not {index_location!r}")
-    geometry = _store_geometry(source, series, block)
+    geometry = _store_geometry(source, series, block, shard_codes)
     variables = {variable["id"]: variable for variable in source.metadata["variables"]}
     dimensions = _PROJECTED_DIMENSIONS if _is_projected(source.metadata) else _DIMENSIONS
 
@@ -1490,27 +1551,30 @@ def _read_shard(
 ) -> tuple[ArrayGeometry, int, np.dtype, list[np.ndarray | None]]:
     """One time chunk's inner chunks back to codes at the full inner shape,
     in tile order; ``None`` for a chunk the shard never held (or a shard that
-    was never written), which reads as the fill value. The shard is whichever
-    the array's chunk shape puts the time chunk in, and the chunk's entries
-    are the run of the shard's index at the time chunk's position. The codes
-    are the array's ``data_type``, uint8 or uint16."""
+    was never written), which reads as the fill value. The shards are those
+    the array's chunk shape puts the time chunk in, one per band of rows, and
+    a band's entries are the run of its shard's index at the time chunk's
+    position. The codes are the array's ``data_type``, uint8 or uint16."""
     geometry, delta, index_location, fill_value, dtype = _array_reading(zarr_dir, variable_id)
     if not 0 <= time_chunk < geometry.time_chunks:
         raise BundleError("time chunk is outside the array")
-    shard_number, position = geometry.shard_of(time_chunk)
-    shard_path = zarr_dir / variable_id / "c" / str(shard_number) / "0" / "0"
-    if not shard_path.is_file():
-        return geometry, fill_value, dtype, [None] * geometry.tile_count
-    shard = shard_path.read_bytes()
-    entries = _shard_index(shard, geometry.chunks_per_shard, index_location)[position : position + geometry.tile_count]
     blocks: list[np.ndarray | None] = []
-    for offset, length in entries:
-        if offset == _EMPTY_ENTRY and length == _EMPTY_ENTRY:
-            blocks.append(None)
+    for first_tile in range(0, geometry.tile_count, geometry.tiles_per_band):
+        tiles = min(geometry.tiles_per_band, geometry.tile_count - first_tile)
+        shard_number, position = geometry.shard_of(time_chunk, first_tile)
+        shard_path = zarr_dir / variable_id / geometry.shard_path(shard_number)
+        if not shard_path.is_file():
+            blocks.extend([None] * tiles)
             continue
-        if offset + length > len(shard):
-            raise BundleError("shard index entry exceeds the shard")
-        blocks.append(_decode_payload(shard[offset : offset + length], geometry, dtype, delta))
+        shard = shard_path.read_bytes()
+        entries = _shard_index(shard, geometry.chunks_per_shard, index_location)[position : position + tiles]
+        for offset, length in entries:
+            if offset == _EMPTY_ENTRY and length == _EMPTY_ENTRY:
+                blocks.append(None)
+                continue
+            if offset + length > len(shard):
+                raise BundleError("shard index entry exceeds the shard")
+            blocks.append(_decode_payload(shard[offset : offset + length], geometry, dtype, delta))
     return geometry, fill_value, dtype, blocks
 
 

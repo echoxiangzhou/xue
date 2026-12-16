@@ -71,6 +71,8 @@ import {
   buildBasemapStyle,
   FIELD_ANCHOR_LAYER,
   FORECAST_ANCHOR_LAYER,
+  followProjectionWithHillshade,
+  registerBasemapProtocol,
   syncReliefLayers,
 } from "../map/basemap";
 import { anyGrid } from "../map/grid/gridstate";
@@ -109,7 +111,7 @@ import {
   onLocaleChange,
   t,
 } from "../ui/i18n/i18n";
-import { DEFAULT_FPS, defaultFpsForLoop, nextFps, parseStoredFps } from "../ui/playback";
+import { DEFAULT_FPS, defaultFpsForLoop, nextFps, openingFps, parseStoredFps } from "../ui/playback";
 import { createRunLifetime, type RunEnd, type Scope } from "../ui/scope";
 import { createSheet } from "../ui/sheet";
 import { onThemeChange } from "../ui/theme";
@@ -245,7 +247,7 @@ const page: PageState = {
   activeVariable: null,
   activeFrameIndex: null,
   requestedFrameIndex: null,
-  timeline: { long: false, ticks: [], segments: [] },
+  timeline: { long: false, yearly: false, ticks: [], segments: [] },
   generation: 0,
   playing: false,
   ready: false,
@@ -284,6 +286,8 @@ const {
   loopUnits,
   showingObservations,
   showingDailyRecord,
+  showingYearlyRecord,
+  showingRecord,
   showingNowcast,
   showingCaseForecast,
   frameOffset,
@@ -292,6 +296,7 @@ const {
   nearestFrameIndex,
   frameValidTime,
   nearestFrameIndexForValidTime,
+  frameYears,
   formatLead,
   frameStampLine,
 } = frameAxisControl;
@@ -491,6 +496,7 @@ const urlScene = parseSceneFromSearch(window.location.search);
  * relief then yields to it, as its framing yields to `#map=`. */
 const urlNamesTerrain = searchNamesTerrain(window.location.search);
 
+registerBasemapProtocol();
 registerTerrainProtocol();
 
 const map = new MaplibreMap({
@@ -510,6 +516,7 @@ const map = new MaplibreMap({
   // Steep enough to look along a valley once the ground is in 3D relief.
   maxPitch: 85,
 });
+followProjectionWithHillshade(map);
 map.addControl(new NavigationControl({ showCompass: false }), "top-right");
 
 // One press flies to where the reader is and marks it; no tracking, so
@@ -1023,7 +1030,7 @@ function runPickable(): boolean {
     !page.mosaic &&
     !FORECAST_MODELS[page.selectedModelId].observation &&
     !showingObservations() &&
-    !showingDailyRecord()
+    !showingRecord()
   );
 }
 
@@ -1032,7 +1039,7 @@ function runPickable(): boolean {
  * told by the fields its run publishes. A case, a mosaic and a record are
  * fixed or several datasets already. */
 function swipePickable(): boolean {
-  if (page.activeCase || page.requestedCaseId !== null || page.mosaic || showingDailyRecord()) return false;
+  if (page.activeCase || page.requestedCaseId !== null || page.mosaic || showingRecord()) return false;
   const info = FORECAST_MODELS[page.selectedModelId];
   if (!info.observation) return runPickable();
   return swipeComparable({
@@ -1574,6 +1581,16 @@ function formatDayMark(value: number): string {
  * every other one. A nowcast is still read by its clock, but its frames are
  * valid times, not observation times. */
 function applyDatasetWording(): void {
+  if (showingYearlyRecord()) {
+    leadLabel.textContent = "YEAR";
+    runTimeLabel.textContent = t("recordSpan");
+    // The line beside the readout counts the frame; the year is the readout.
+    validTimeLabel.textContent = t("recordFrame");
+    slider.setAttribute("aria-label", t("recordYear"));
+    placeNowMark();
+    forecastDays.setAttribute("aria-label", t("recordDecadesAria"));
+    return;
+  }
   if (showingDailyRecord()) {
     leadLabel.textContent = "DATE";
     runTimeLabel.textContent = t("recordSpan");
@@ -1795,6 +1812,7 @@ const probePanelControl = createProbePanel({
   frameCount,
   frameAxis,
   showingObservations,
+  showingYearlyRecord,
   frameOffset,
   frameLeadSeconds,
   frameValidTime,
@@ -1997,7 +2015,15 @@ function handleStreamMessage(message: StreamMessage): void {
   if (page.activeSession === session) refreshDataCard(session);
 }
 
-const printDeps: PrintSheetDeps = { map, credit: sourceCredit, pause: stopPlayback };
+const printDeps: PrintSheetDeps = {
+  map,
+  credit: sourceCredit,
+  pause: stopPlayback,
+  frameStamp: () =>
+    showingYearlyRecord() && page.metadata && !imageryMode()
+      ? `${t("recordYear")} ${formatLead(page.activeFrameIndex ?? Number(slider.value))}`
+      : null,
+};
 printMapSheet(printDeps);
 
 const exportSheetControl = createExportSheet({
@@ -2035,6 +2061,7 @@ const exportSheetControl = createExportSheet({
   frameHoldMs,
   showingObservations,
   showingDailyRecord,
+  showingYearlyRecord,
   formatUtcDay,
   frameValidTime,
   formatLead,
@@ -2082,7 +2109,7 @@ function updateFrameReadout(index: number): void {
   slider.value = String(index);
   slider.setAttribute(
     "aria-valuetext",
-    showingDailyRecord()
+    showingRecord()
       ? lead
       : showingObservations()
         ? formatDate(valid)
@@ -2094,13 +2121,17 @@ function updateFrameReadout(index: number): void {
   // does; the lead stays in the tooltip and the accessible value.
   forecastLead.value = caseForecast ? formatClockStamp(valid, displayZone) : lead;
   // A day's picture is a UTC day, not an instant in the display zone; a
-  // record's day is named by the readout, and the line beside it counts it.
+  // record's day or year is named by the readout, and the line beside it
+  // counts it: the day of its year, the year's place in the record.
   validTime.textContent = imageryMode()
     ? `${formatGibsDay(index)} UTC`
-    : showingDailyRecord()
-      ? `UTC · DAY ${dayOfYear(valid)}`
-      : formatDate(valid);
-  validTime.dateTime = new Date(valid).toISOString();
+    : showingYearlyRecord()
+      ? `${index + 1} / ${frameCount()}`
+      : showingDailyRecord()
+        ? `UTC · DAY ${dayOfYear(valid)}`
+        : formatDate(valid);
+  // A year of a record has no instant; `datetime` takes a year as it is.
+  validTime.dateTime = showingYearlyRecord() ? lead : new Date(valid).toISOString();
   frameTooltip.value = frameStampLine(index);
   // Read by the tooltip and by the track's playhead, so it is set on the
   // capsule both of them sit in.
@@ -2322,6 +2353,7 @@ const timelineView = createTimelineView({
   frameCount,
   frameLeadSeconds,
   frameValidTime,
+  frameYears,
   nearestFrameIndex,
   showingNowcast,
 });
@@ -3158,7 +3190,8 @@ function syncTimeline(session: VariableSession): void {
   if (showingObservations()) stampField(formatStamp(frameValidTime(frameCount() - 1), "UTC"));
   // A record of days is named by the days it spans, and its track's ends by
   // their dates; both before the same-axis return, since the next year of a
-  // record is the same axis on another run time.
+  // record is the same axis on another run time. A record of years is named
+  // by its first and last year, and so are its track's ends.
   if (showingDailyRecord()) {
     const first = formatUtcDay(frameValidTime(0));
     const last = formatUtcDay(frameValidTime(frameCount() - 1));
@@ -3166,12 +3199,21 @@ function syncTimeline(session: VariableSession): void {
     trackStart.textContent = first.slice(5);
     trackHorizon.textContent = last.slice(5);
   }
+  const years = frameYears();
+  if (years && years.length > 0) {
+    const first = String(years[0]);
+    const last = String(years.at(-1));
+    stampField(`${first} – ${last}`);
+    trackStart.textContent = first;
+    trackHorizon.textContent = last;
+  }
   if (previous && sameTimeAxis(previous, time)) {
     return;
   }
   // Short axes play too fast at the default rate; the opening speed follows
-  // the loop's real length until the viewer overrides it.
-  if (!playbackLoop.fpsChosen) setPlaybackFps(defaultFpsForLoop(loopUnits()), false);
+  // the loop's real length until the viewer overrides it. A record of years
+  // opens at the slowest rate whatever its length (`openingFps`).
+  if (!playbackLoop.fpsChosen) setPlaybackFps(openingFps(loopUnits(), showingYearlyRecord()), false);
   const previousIndex = page.activeFrameIndex ?? Number(slider.value);
   const firstLead = frameOffsets(time)[0]! * axisUnitSeconds(time);
   const lead = previousLead ? (previousLead[Math.min(previousIndex, previousLead.length - 1)] ?? firstLead) : firstLead;
@@ -3185,7 +3227,7 @@ function syncTimeline(session: VariableSession): void {
   // skips it (ECMWF prate, the gust), and the window's start on an
   // observation.
   const offsets = frameOffsets(time);
-  if (!showingDailyRecord()) {
+  if (!showingRecord()) {
     trackStart.textContent = formatTrackEnd(offsets[0]! * axisUnitSeconds(time));
     trackHorizon.textContent = formatTrackEnd(offsets.at(-1)! * axisUnitSeconds(time));
   }
@@ -3613,7 +3655,7 @@ const { openRun } = createRunOpener({
   applyTcView,
   applyStationView,
   showingObservations,
-  showingDailyRecord,
+  showingRecord,
   stampField,
   variableButtons,
   syncFieldTiles,

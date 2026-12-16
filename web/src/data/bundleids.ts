@@ -121,6 +121,7 @@ export type KnownBundleId =
   | "zos"
   | "sss"
   | "mld"
+  | "tmpa2m"
   | SurfaceDiagnosticId
   | OceanId
   | SoilId
@@ -293,6 +294,7 @@ export const KNOWN_BUNDLE_IDS: readonly KnownBundleId[] = [
   "sss",
   "mld",
   ...(OCEAN_DEPTH_BUNDLE_IDS as readonly KnownBundleId[]),
+  "tmpa2m",
   ...SURFACE_DIAGNOSTIC_IDS,
   ...OCEAN_IDS,
   ...SOIL_IDS,

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { GIF_MAX_FRAMES, gifFileName, gifFrameWindow, gifSize } from "../../web/src/features/export/gifexport";
+import {
+  exportFileName,
+  GIF_MAX_FRAMES,
+  gifFileName,
+  gifFrameWindow,
+  gifSize,
+} from "../../web/src/features/export/gifexport";
 
 describe("gifFrameWindow", () => {
   it("runs from the frame on screen onward", () => {
@@ -22,11 +28,18 @@ describe("gifFrameWindow", () => {
 
 describe("gifFileName", () => {
   it("names the field and the first frame's valid time", () => {
-    expect(gifFileName("GFS / PRATE SFC", Date.UTC(2026, 9, 5, 12, 0))).toBe("xue-gfs-prate-sfc-20261005t1200z.gif");
+    expect(gifFileName("GFS / PRATE SFC", Date.UTC(2026, 9, 5, 12, 0))).toBe("weather-gfs-prate-sfc-20261005t1200z.gif");
   });
 
   it("falls back when the code line is empty", () => {
-    expect(gifFileName("", Date.UTC(2026, 0, 1))).toBe("xue-map-20260101t0000z.gif");
+    expect(gifFileName("", Date.UTC(2026, 0, 1))).toBe("weather-map-20260101t0000z.gif");
+  });
+
+  it("names a frame of a record of years by its year", () => {
+    // The year as the capsule reads it, where a valid time would be the
+    // nominal axis's instant.
+    expect(gifFileName("ERA5 / TMP 2M", "1979")).toBe("weather-era5-tmp-2m-1979.gif");
+    expect(exportFileName("ERA5 / TMP 2M", "2024", "png")).toBe("weather-era5-tmp-2m-2024.png");
   });
 });
 

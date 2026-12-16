@@ -10,9 +10,11 @@ quantization codebooks and residual arithmetic, is
 [`bundle.md`](bundle.md); this profile says how those land in a store. A
 second branch, the [polar store](#polar-store), carries radar sweeps in
 beam-and-gate coordinates for products that have no grid, a third, the
-[network store](#network-store), one value per river reach per frame, and a
+[network store](#network-store), one value per river reach per frame, a
 fourth, the [column store](#column-store), the codes of a run's map stores
-cut so that one cell's whole profile over the whole axis is a few chunks.
+cut so that one cell's whole profile over the whole axis is a few chunks,
+and a fifth, the [station store](#station-store), statistics of a list of
+stations.
 
 A store is a function of its bundles' metadata, their quantized codes, their
 tiles, each variable's predictor and each bundle's dimension names (see
@@ -584,9 +586,12 @@ profile's.
    crc32c]` little-endian, `index_location` `start` or `end`, `fill_value`
    the variable's `nodataCode`, every code of its codebook within the
    `data_type`'s range (255 or 65535), and an outer chunk equal to
-   `[shardFrames, tileRows × tileHeight, tileColumns × tileWidth]` with
+   `[shardFrames, shardTileRows × tileHeight, tileColumns × tileWidth]` with
    `shardFrames` a positive multiple of the time chunk (the whole axis
-   rounded up on a store this revision writes, six on one written before).
+   rounded up on a store this revision writes, six on one written before)
+   and `shardTileRows` a positive whole number, at most `tileRows`, of tile
+   rows (`tileRows` on a map store; fewer on an array cut into bands of
+   rows).
    Every array of one bundle is cut the same way. The tiling this yields
    (`tileWidth`, `tileHeight`, `tileColumns`, `tileRows`) is the same shape
    the container reports, and a viewport maps to a rectangle of inner
@@ -599,10 +604,14 @@ profile's.
    (GFS: from the change of step at 120 h on); a reader never consults the
    container's grouping. The time chunk is in shard `floor(timeChunk ×
    timeChunk / shardFrames)` (shard 0 on a store this revision writes) as
-   the object `c/<shard>/0/0`, and its tiles are the `tileCount`
-   consecutive index entries from position `((timeChunk × timeChunk) mod
-   shardFrames) / timeChunk × tileCount`, tile `t` in row-major order,
-   `tileColumns` per row.
+   the object `c/<shard>/<band>/0`, where `band = floor(tileRow /
+   shardTileRows)` is 0 on an array of one band. A shard's index holds
+   `bandTiles = shardTileRows × tileColumns` entries per time chunk, so the
+   time chunk's tiles of that band are the `bandTiles` consecutive entries
+   from position `((timeChunk × timeChunk) mod shardFrames) / timeChunk ×
+   bandTiles`, tile `t` of the grid at `t − band × bandTiles` among them, in
+   row-major order, `tileColumns` per row. The last band may run past the
+   grid; its entries there name chunks the shard never held.
 4. The shard index. Read the shard's index once, on the first chunk wanted
    from it: `16 × chunksPerShard + 4` bytes at the end of the shard
    (`index_location: "end"`, fetched as the HTTP suffix range `bytes=-N`
@@ -682,10 +691,25 @@ applies unchanged; it is never shared, one bundle per store.
 - Every variable array is `uint8` or `uint16` of shape `[frameCount, height, width]` and
   carries exactly one `sharding_indexed` codec, with `chunk_shape =
   [frameCount, blockHeight, blockWidth]` — the whole axis of one spatial
-  block — and the outer chunk (shard) the whole array rounded up to whole
-  blocks: `[frameCount, ceil(height/blockHeight) * blockHeight,
-  ceil(width/blockWidth) * blockWidth]`. The array's own `chunk_shape` is the
-  authority for the block, as it is the authority for the time chunk above.
+  block — and an outer chunk (shard) of `[frameCount, shardHeight,
+  shardWidth]`. `shardWidth` is the width rounded up to whole blocks;
+  `shardHeight` is a whole number of blocks, at most the height rounded up
+  to whole blocks, so the shards are bands of rows. Shard `s` holds rows
+  `[s × shardHeight, (s + 1) × shardHeight)` and is the object
+  `c/0/<s>/0`; block `(r, c)` of a shard is index entry `r × (shardWidth /
+  blockWidth) + c`, and a block wholly past the grid, which only the last
+  band can have, is never written: its index pair is `2^64 − 1` twice. The
+  array's own chunk shapes are the authority for the block and the band, as
+  they are for the time chunk above.
+- The writer cuts the fewest equal bands of at most 250,000,000 codes each,
+  padding included and whatever the codes' width, so that a shard, even of
+  two bytes a code, stays an object a CDN caches (Cloudflare caches none
+  over 512 MB). In integers, with `blockRows = ceil(height / blockHeight)`
+  and `fit = max(1, floor(250000000 / (frameCount × blockHeight ×
+  shardWidth)))`, it plans `bands = ceil(blockRows / fit)` and a
+  `shardHeight` of `ceil(blockRows / bands)` blocks. An array within the
+  bound is one shard, `c/0/0/0`. At 209 frames the GFS 0.25° grid is one
+  shard and sflux's 1536 x 3072 four of 384 rows.
 - The inner codec chain is the variable's, exactly as the map store:
   `[xue.delta{axis: 0}, bytes, zstd]` on a PREVIOUS variable and
   `[bytes, zstd]` on a RAW one. The delta runs over the whole axis, so an
@@ -722,7 +746,7 @@ store is 37.2 MB against the bundle's 37.0 MB for `tmp2m` (101.4 MB against
 chunk.
 
 Reading one cell's series: one inner chunk of the block containing the cell,
-which holds every frame, plus the shard index once per store. A bilinear read
+which holds every frame, plus that band's shard index once per store. A bilinear read
 of four neighbouring cells is one chunk where they share a block and two to
 four where they do not. A series store is read for series only: a frame read
 through it would fetch one tiny chunk per block, which is not what it is cut
@@ -926,7 +950,8 @@ its own.
   `xue_network` block in place of `xue` and `xue_profile`; its `version` is
   this branch's version, `1`. A reader tells the branches apart by which
   block is present and refuses a group carrying more than one of `xue` (or
-  `xue_bundles`), `xue_polar`, `xue_network` and `xue_columns`, or a
+  `xue_bundles`), `xue_polar`, `xue_network`, `xue_columns` and
+  `xue_station`, or a
   `version` it does not implement.
 - The block:
 
@@ -1018,6 +1043,64 @@ Reading one frame: the group, the array's `zarr.json`, the shard index
 (suffix range), then one range covering the frame's time chunk. Reading
 one reach's series: the same index, then one chunk per time chunk at the
 reach's row group.
+
+## Station store
+
+A station store carries statistics or series of a list of stations: arrays
+whose first dimension is the station, cut so that one station of one array
+is one inner chunk. It is the branch the airport climate is published in
+([`airport-climate.md`](airport-climate.md)). It has no `.xue` counterpart,
+is never derived from a bundle and is never named by a manifest. Everything
+in "Array metadata" and "Reading" applies except where this section says
+otherwise.
+
+- The group's attributes carry a `xue_station` block
+  ([schema](schemas/station-group.schema.json)) in place of `xue` and
+  `xue_profile`; its `version` is this branch's version, `1`. A reader
+  refuses a group carrying another branch's block beside it, or a
+  `version` it does not implement.
+
+  ```json
+  "xue_station": {
+    "version": 1, "product": "airport-climate",
+    "period": { "start": 2016, "end": 2025 }, "windowDays": 15,
+    "stations": ["BIKF", "CYUL", "…"]
+  }
+  ```
+
+  `product` names the product whose document defines the arrays.
+  `stations` lists the distinct ids along the station dimension: row `i` of
+  every data array is `stations[i]`. `period` and `windowDays` are the
+  product's and optional.
+- Data arrays are `uint8` or `int16`, at least two-dimensional, with
+  `dimension_names` beginning `station`. Every dimension of one name has
+  one length throughout the store.
+- Chunking. The inner chunk is `[1, …]`, one station over the whole of the
+  other dimensions, and the outer chunk (shard) is the whole array, so
+  `c/0/0/…` is the only data object. Its index holds one pair per station,
+  in order, followed by the CRC-32C of the pairs.
+- Inner codec chain `[bytes little-endian, zstd]` (level 15, content
+  checksum), without `xue.delta`. Index codecs `[bytes little-endian,
+  crc32c]`, `index_location` `end`, and the never-written pair are as
+  above.
+- Values follow the CF attributes `units`, `scale_factor` and `_FillValue`;
+  there is no codebook and no block in the array's attributes. An array
+  without `_FillValue` has a value in every cell.
+- Coordinates are one-dimensional arrays of one chunk under `[bytes]`, as a
+  grid store's are: `int16`, `float32` or `float64`, along the station or
+  any other dimension.
+- The group carries consolidated metadata, written last, and the store's
+  `crc32` is the CRC-32 of its group document, as for a grid store. That
+  document does not change with the values, so a store is written once
+  under its address.
+
+Reading one station: the group, then for each array the shard index (suffix
+range) and the station's chunk.
+
+Measured on the airport climate (219 stations, 7 percentiles × 24 hours ×
+365 days of `int16`): with the day as the last dimension the array is
+8.2 MB, with the hour last 10.3 MB, and `xue.delta` along the hours makes it
+8.6 MB.
 
 ## Column store
 
@@ -1224,7 +1307,9 @@ plan:
 relative to the run's directory; of it a writer opens `zarr.json`, whose
 consolidated metadata holds the array documents, and `<variable>/c/0/0/0`.
 A series store's array is read as any grid store's is: its tiles are its
-blocks and its one time chunk the whole axis. `levels` is present on a levelled
+blocks and its one time chunk the whole axis. A series array in more than one
+band is refused like any array of several shards, so a source with a column
+store keeps its series arrays within one. `levels` is present on a levelled
 array only. A writer refuses a plan whose `columnsPlan` is not the integer `1`, an unknown
 key or predictor, no array, an array id or a variable twice, an id the block
 would refuse, `levels` that are not strictly descending positive integers

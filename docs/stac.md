@@ -290,14 +290,15 @@ summary stay the live run's. A rolling round's Collection carries no
 
 ## Point products
 
-Eight products beside the runs have no run manifest: the radiosonde
+Nine products beside the runs have no run manifest: the radiosonde
 soundings (`docs/sounding.md`), the airport reports (`docs/airport.md`),
 the surface station observations (`docs/synop.md`), the tropical cyclone
 tracks (`docs/tc.md`), the single-site radar (`docs/nexrad.md`), whose
 data are polar Zarr stores but whose index is a window manifest, and the
 active fire detections (`docs/fire.md`), the air-quality stations
-(`docs/aq.md`) and the weather warnings (`docs/alerts.md`). Each
-publishes a mutable `latest-<product>.json` naming an immutable
+(`docs/aq.md`), the weather warnings (`docs/alerts.md`) and the airport
+climate (`docs/airport-climate.md`), whose data are a station Zarr store.
+Each publishes a mutable `latest-<product>.json` naming an immutable
 `<product>.<issue>/index.json`, and each gets the same three documents a
 source does — a Collection, a live Item, an Item per issue — derived from
 that `index.json` alone and from nothing else.
@@ -320,10 +321,14 @@ DATA.GOV.HK terms for the air-quality stations, and the NWS disclaimer,
 JMA's website terms, the Public Data License 1.0 (with a `via` link to
 the agency's GIS data page, whose credit and survey approval notice the
 JMA provider's description carries for the warning area boundaries) and
-the Open Government Licence – Canada for the warnings. `extent` is the whole world and
+the Open Government Licence – Canada for the warnings; the Iowa
+Environmental Mesonet's disclaimer (public domain, attribution appreciated)
+for the airport climate. `extent` is the whole world and
 `[[null, null]]`: every issue is a rolling window whose start moves, so a
 Collection stating the live issue's bounds would be wrong as soon as the
-next one lands, and the description says so. Links: `root` and `parent` to
+next one lands, and the description says so. The airport climate counts
+whole past years, so its Collection states the live edition's interval.
+Links: `root` and `parent` to
 the catalog, `item` and `latest-version` to the live Item beside it,
 `alternate` to the issue's own copy, `xue:pointer` to the live pointer,
 `describedby` to the product's document, and the `license` links.
@@ -337,7 +342,9 @@ the issue directory's `item.json`: `sounding/2026/09/14/sounding.2026091402/`,
 before its product's archive tree sits flat too). Id: the directory's own name
 (`sounding.2026091402`, `aq.202610311545`, `alerts.202611010005`,
 `airport.202609161430`, `synop.202610050010`,
-`nexrad.202610050805`, `fire.202610120500`, `tc.2026091301`).
+`nexrad.202610050805`, `fire.202610120500`, `tc.2026091301`). An airport
+climate edition is named by its years,
+`airport-climate/airport-climate.2016-2025/`, not by an instant.
 Extensions: [file v2.1.0](https://github.com/stac-extensions/file) alone —
 a point product is a set of stations, not a cube, and declares no
 `cube:dimensions` and no forecast fields.
@@ -367,7 +374,8 @@ to the newest observation), for a warnings round the oldest `sent` of a
 warning still in force to the round, for a nexrad round the first to the newest
 sweep the window holds, for a fire round its `window.start` to the newest
 acquisition any sensor carries, for a tc issue the earliest and latest headline
-position. An empty index is the instant it was issued.
+position, for an airport climate edition the first to the last second of
+its years. An empty index is the instant it was issued.
 
 Properties. `xue:product`, `xue:schemaVersion`, `xue:issued`,
 `xue:stations` (`xue:storms` for the tracks; the window's sites for the
@@ -394,6 +402,7 @@ a multihash, as a run's artifacts carry):
 | `<sensor id>` | a fire round's NDJSON file per sensor, one UTC hour per line, with `xue:sensor` | `application/x-ndjson` | `data` |
 | `<storm id>` | one JSON file per system a tc issue lists | `application/json` | `data` |
 | `n0b` / `n0g` | a nexrad round's own polar store per product (`n0b.zarr`), `xue:kind` `store`; `file:size` is the root document and the shard, and the store carries `xue:crc32` (its root document's, the `?v=`) rather than `file:checksum`, as a run's stores do | `application/vnd.zarr` | `data` |
+| `climate` | an airport climate edition's station store (`climate.zarr`), `xue:kind` `store`, with `xue:crc32` (its root document's) and no `file:checksum` | `application/vnd.zarr` | `data` |
 
 The NDJSON asset's `description` states the addressing rule, which is the
 point of the layout: one station per line, sorted by id, and a station's
@@ -430,8 +439,9 @@ should find the case by, with the period in `start_datetime` /
 whole thirteen-locale maps sit under `xue:title` / `xue:summary`, with
 `xue:tags`, `xue:credit`, `xue:defaultVariable`, `xue:eventTime`. A
 forecast case declares the forecast fields like a run; an observation case
-does not. Assets are the same per-bundle set as a run's, and the manifest
-is rebuilt from them the same way.
+does not, and neither does a record of years (below). Assets are the same
+per-bundle set as a run's, and the manifest is rebuilt from them the same
+way.
 
 Every other field of the row the shell reads is carried verbatim, so a
 viewer lists and opens a case from its Item alone: `xue:run`,
@@ -446,6 +456,36 @@ Item has under another name: `id` is the Item's `id` and `xue:case`,
 manifest's (`xue:model`, …), `bbox` `xue:bbox`, `grid` `xue:grid` (the
 row's `{width, height}`), `manifestPath` `showcase/<id>/manifest.json`, and
 `manifestCrc32` the `manifest` asset's `xue:crc32`.
+
+`xue:timeline` says how a case's axis is read where its dataset does not
+([`showcase/README.md`](../showcase/README.md)). `daily` is a record of
+days, each frame read by its UTC date; the Item's times are the axis's own,
+as on any case. `yearly` is a record of years, one frame a calendar year. A
+bundle's axis reaches 65534 hours at most, under eight years
+([`bundle.md`](bundle.md), "Time Axis"), so on such a case the axis is
+nominal:
+
+> A frame's year is the UTC year of `xue:runTime` plus the frame's offset
+> on the axis, in axis units.
+
+With `xue:runTime` `1979-01-01T00:00:00Z`, `unitSeconds` 3600 and offsets 0
+to 46 the frames are the years 1979 to 2025, an hour of the axis a year.
+The Item of a yearly case is dated by its years. `start_datetime` is the
+first year's `-01-01T00:00:00Z` and `end_datetime` the last year's
+`-12-31T23:59:59Z`; `datetime` is the `eventTime` where the row has one and
+the `start_datetime` otherwise, as on every case. The `time` dimension
+states each frame at the first instant of its year, over the union of the
+bundles' axes: `step` is the years between them (`P1Y`) where the record
+misses none, and `values` lists them where it does. The Item declares no
+forecast fields, whatever its source: its run time is no cycle and its
+offsets are no leads. `xue:runTime`, `xue:forecastHours` and
+`xue:frameCount` stay the manifest's, which a viewer rebuilds from them.
+
+The stores are not dated this way. On a yearly case a store's `time`
+coordinate and a bundle's `runTime` hold the nominal axis (on the example,
+47 values an hour apart from 1979-01-01 00Z). A reader of the Zarr stores
+must take each frame's year from the rule above; the coordinate does not
+hold it.
 
 A case's `xue:source`, whether it declares the forecast fields, and its
 `license` come from the registry's entry for the row's `modelId`. A
