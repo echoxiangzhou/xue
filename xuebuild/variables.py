@@ -2860,6 +2860,95 @@ for _level in REFLECTIVITY_LEVELS_M:
 del _level
 
 
+OCEAN_DEPTHS_M: tuple[float, ...] = (
+    0.494025, 1.541375, 2.645669, 3.819495, 5.078224, 6.440614, 7.92956, 9.572997, 11.405, 13.46714,
+    15.81007, 18.49556, 21.59882, 25.21141, 29.44473, 34.43415, 40.34405, 47.37369, 55.76429, 65.80727,
+    77.85385, 92.32607, 109.7293, 130.666, 155.8507, 186.1256, 222.4752, 266.0403, 318.1274, 380.213,
+    453.9377, 541.0889, 643.5668, 763.3331, 902.3393, 1062.44, 1245.291, 1452.251, 1684.284, 1941.893,
+    2225.078, 2533.336, 2865.703, 3220.82, 3597.032, 3992.484, 4405.224, 4833.291, 5274.784, 5727.917,
+)  # fmt: skip
+OCEAN_CURRENT_DEPTH_COUNT = 40
+OCEAN_SHALLOW_LIMIT_M = 200.0
+
+
+def ocean_depth_variable_id(prefix: str, index: int) -> str:
+    return f"{prefix}{index:02d}"
+
+
+def ocean_depth_indices(prefix: str) -> tuple[int, ...]:
+    count = OCEAN_CURRENT_DEPTH_COUNT if prefix in ("uo", "vo", "cur") else len(OCEAN_DEPTHS_M)
+    return tuple(range(2, count + 1))
+
+
+def ocean_depth_level(variable_id: str) -> tuple[str, int] | None:
+    for prefix in ("thetao", "so", "uo", "vo"):
+        suffix = variable_id[len(prefix) :]
+        if variable_id.startswith(prefix) and len(suffix) == 2 and suffix.isdigit():
+            index = int(suffix)
+            if index in ocean_depth_indices(prefix):
+                return prefix, index
+    return None
+
+
+def ocean_depth_m(index: int) -> float:
+    return OCEAN_DEPTHS_M[index - 1]
+
+
+def _ocean_depth_spec(prefix: str, index: int) -> VariableSpec:
+    depth = ocean_depth_m(index)
+    shallow = depth <= OCEAN_SHALLOW_LIMIT_M
+    common = {
+        "id": ocean_depth_variable_id(prefix, index),
+        "grib2_discipline": 10,
+        "grib2_level_type": 160,
+        "grib2_level_value": depth,
+    }
+    if prefix == "thetao":
+        return VariableSpec(
+            **common,
+            conversion=rules.CELSIUS,
+            label=f"Sea water potential temperature at {depth:g} m",
+            output_unit="°C",
+            value_range=(-3, 38) if shallow else (-3, 30),
+            grib2_category=4,
+            grib2_number=18,
+            gdal_unit="C",
+        )
+    if prefix == "so":
+        return VariableSpec(
+            **common,
+            conversion=rules.Conversion("none", ("1e-3", "PSU", "psu", "1")),
+            label=f"Sea water salinity at {depth:g} m",
+            output_unit="PSU",
+            value_range=(0, 42) if shallow else (25, 41),
+            grib2_category=4,
+            grib2_number=21,
+            gdal_unit="1e-3",
+        )
+    return VariableSpec(
+        **common,
+        conversion=rules.SPEED,
+        label=f"{'U' if prefix == 'uo' else 'V'} ocean current at {depth:g} m",
+        output_unit="m/s",
+        value_range=(-3.0, 3.0) if shallow else (-1.5, 1.5),
+        grib2_category=1,
+        grib2_number=2 if prefix == "uo" else 3,
+        gdal_unit="m/s",
+    )
+
+
+OCEAN_DEPTH_VARIABLE_IDS: tuple[str, ...] = tuple(
+    ocean_depth_variable_id(prefix, index)
+    for prefix in ("thetao", "so", "uo", "vo")
+    for index in ocean_depth_indices(prefix)
+)
+
+for _prefix in ("thetao", "so", "uo", "vo"):
+    for _index in ocean_depth_indices(_prefix):
+        VARIABLES[ocean_depth_variable_id(_prefix, _index)] = _ocean_depth_spec(_prefix, _index)
+del _prefix, _index
+
+
 # The cloud water volume: a model's liquid cloud water mixing ratio on 24
 # constant-altitude planes, 250 m to 12 km above mean sea level — every
 # 250 m to 3 km, every 500 m to 6 km, every kilometre to 12 km, densest

@@ -21,6 +21,7 @@ from .variables import (
     AEROSOL_VARIABLE_IDS,
     CLOUD_WATER_VARIABLE_IDS,
     ENSEMBLE_PROBABILITY_THRESHOLDS_MM,
+    OCEAN_DEPTH_VARIABLE_IDS,
     REFLECTIVITY_VARIABLE_IDS,
     RIVER_VARIABLE_IDS,
     SMOKE_DUST_VARIABLE_IDS,
@@ -29,6 +30,8 @@ from .variables import (
     ensemble_probability_id,
     ensemble_quartile_id,
     ensemble_spread_id,
+    ocean_depth_indices,
+    ocean_depth_variable_id,
 )
 
 
@@ -1230,10 +1233,16 @@ SOURCES: dict[str, SourceSpec] = {
         latest_filename="latest-wenhai.json",
         steps=((360, 24),),
         first_hour=0,
-        input_variable_ids=("sst", "uo", "vo", "zos", "sss"),
+        input_variable_ids=("sst", "uo", "vo", "zos", "sss", *OCEAN_DEPTH_VARIABLE_IDS),
         accumulated_precipitation=False,
-        bundle_scalar_ids=("sst", "zos", "sss"),
-        bundle_vector_ids=("current",),
+        bundle_scalar_ids=(
+            "sst",
+            "zos",
+            "sss",
+            *(ocean_depth_variable_id("thetao", index) for index in ocean_depth_indices("thetao")),
+            *(ocean_depth_variable_id("so", index) for index in ocean_depth_indices("so")),
+        ),
+        bundle_vector_ids=("current", *(ocean_depth_variable_id("cur", index) for index in ocean_depth_indices("cur"))),
         core_bundle_ids=("sst",),
         production_grid=(4320, 2041),
         tile=(120, 120),

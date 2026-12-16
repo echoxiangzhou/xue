@@ -44,6 +44,8 @@ from .variables import (
     ZHOUYE_COMPONENT_IDS,
     isobaric_family_levels,
     isobaric_variable,
+    ocean_depth_indices,
+    ocean_depth_variable_id,
 )
 
 BUNDLE_KINDS = frozenset({"scalar", "vector", "composite", "volume"})
@@ -203,6 +205,14 @@ BUNDLES: dict[str, BundleSpec] = {
         BundleSpec(WIND_80M_BUNDLE_ID, "vector", members=WIND_80M_COMPONENT_IDS),
         BundleSpec(WIND_100M_BUNDLE_ID, "vector", members=WIND_100M_COMPONENT_IDS),
         BundleSpec(CURRENT_BUNDLE_ID, "vector", members=CURRENT_COMPONENT_IDS),
+        *(
+            BundleSpec(
+                ocean_depth_variable_id("cur", index),
+                "vector",
+                members=(ocean_depth_variable_id("uo", index), ocean_depth_variable_id("vo", index)),
+            )
+            for index in ocean_depth_indices("cur")
+        ),
         # The isobaric wind on every surface its components are registered
         # on, the stratospheric ones included.
         *(

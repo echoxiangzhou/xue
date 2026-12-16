@@ -26,6 +26,8 @@ from .variables import (
     ENSEMBLE_PROBABILITY_THRESHOLDS_MM,
     ENSEMBLE_QUARTILES,
     ISOBARIC_LEVELS_HPA,
+    OCEAN_DEPTH_VARIABLE_IDS,
+    OCEAN_SHALLOW_LIMIT_M,
     OCEAN_VARIABLE_IDS,
     REFLECTIVITY_VARIABLE_IDS,
     RELV_LEVELS_HPA,
@@ -46,6 +48,8 @@ from .variables import (
     ensemble_quartile_id,
     ensemble_spread_id,
     isobaric_variable_id,
+    ocean_depth_level,
+    ocean_depth_m,
 )
 
 
@@ -540,6 +544,29 @@ COMPACT_CMEMS_OCEAN = {
     "sss": TemperatureCodebook(minimum=0.0, maximum=42.0, step=0.25, name="sss"),
     "mld": TemperatureCodebook(minimum=0.0, maximum=500.0, step=4.0, name="mld"),
 }
+
+
+def _ocean_depth_codebook(variable_id: str, compact: bool) -> TemperatureCodebook:
+    level = ocean_depth_level(variable_id)
+    assert level is not None
+    prefix, index = level
+    shallow = ocean_depth_m(index) <= OCEAN_SHALLOW_LIMIT_M
+    if prefix == "thetao":
+        minimum, maximum, step = (-3.0, 38.0, 0.165) if shallow else (-3.0, 30.0, 0.13)
+    elif prefix == "so":
+        minimum, maximum, step = (0.0, 42.0, 0.17) if shallow else (25.0, 41.0, 0.064)
+    else:
+        minimum, maximum, step = (-3.0, 3.0, 0.025) if shallow else (-1.5, 1.5, 0.0125)
+    return TemperatureCodebook(minimum=minimum, maximum=maximum, step=step * (2 if compact else 1), name=prefix)
+
+
+QUALITY_OCEAN_DEPTH = {
+    variable_id: _ocean_depth_codebook(variable_id, False) for variable_id in OCEAN_DEPTH_VARIABLE_IDS
+}
+COMPACT_OCEAN_DEPTH = {
+    variable_id: _ocean_depth_codebook(variable_id, True) for variable_id in OCEAN_DEPTH_VARIABLE_IDS
+}
+
 QUALITY_OCEAN = {
     "tmpsfc": QUALITY_SURFACE_TEMPERATURE,
     "icec": QUALITY_ICE_COVER,
@@ -1017,6 +1044,7 @@ PROFILES: dict[str, dict[str, TemperatureCodebook | PrecipitationCodebook]] = {
         **QUALITY_CLOUD_LAYER,
         **QUALITY_OCEAN,
         **QUALITY_CMEMS_OCEAN,
+        **QUALITY_OCEAN_DEPTH,
         **QUALITY_WAVE_PARTITIONS,
         **QUALITY_SOIL,
         **QUALITY_SATELLITE,
@@ -1060,6 +1088,7 @@ PROFILES: dict[str, dict[str, TemperatureCodebook | PrecipitationCodebook]] = {
         **COMPACT_CLOUD_LAYER,
         **COMPACT_OCEAN,
         **COMPACT_CMEMS_OCEAN,
+        **COMPACT_OCEAN_DEPTH,
         **COMPACT_WAVE_PARTITIONS,
         **COMPACT_SOIL,
         **COMPACT_SATELLITE,
@@ -1115,6 +1144,7 @@ PROFILES: dict[str, dict[str, TemperatureCodebook | PrecipitationCodebook]] = {
         **COMPACT_CLOUD_LAYER,
         **QUALITY_OCEAN,
         **QUALITY_CMEMS_OCEAN,
+        **QUALITY_OCEAN_DEPTH,
         "icec": COMPACT_ICE_COVER,
         **QUALITY_WAVE_PARTITIONS,
         **QUALITY_SOIL,
