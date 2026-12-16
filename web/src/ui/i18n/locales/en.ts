@@ -1572,6 +1572,9 @@ export const en = {
   sourceBarLabel: "Data source",
   glyphSource: "D",
   sourceBarCollapse: "Collapse data sources",
+  datasetSearchPlaceholder: "Search by name or code",
+  datasetSearchEmpty: "No matching dataset",
+  datasetSheetClose: "Close",
 } as const;
 
 /** Every key the UI can ask for. Each locale module is typed against this,

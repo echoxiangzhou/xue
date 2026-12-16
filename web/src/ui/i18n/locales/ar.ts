@@ -1009,4 +1009,7 @@ export const ar: Record<MessageKey, string> = {
   sourceBarLabel: "مصدر البيانات",
   glyphSource: "D",
   sourceBarCollapse: "طي مصادر البيانات",
+  datasetSearchPlaceholder: "ابحث بالاسم أو الرمز",
+  datasetSearchEmpty: "لا توجد مجموعة بيانات مطابقة",
+  datasetSheetClose: "إغلاق",
 };

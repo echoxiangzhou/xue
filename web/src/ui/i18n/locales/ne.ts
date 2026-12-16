@@ -1016,4 +1016,7 @@ export const ne: Record<MessageKey, string> = {
   sourceBarLabel: "डेटा स्रोत",
   glyphSource: "D",
   sourceBarCollapse: "डेटा स्रोतहरू बन्द गर्नुहोस्",
+  datasetSearchPlaceholder: "नाम वा कोडले खोज्नुहोस्",
+  datasetSearchEmpty: "मिल्ने डेटासेट छैन",
+  datasetSheetClose: "बन्द गर्नुहोस्",
 };

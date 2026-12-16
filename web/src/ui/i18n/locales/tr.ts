@@ -1023,4 +1023,7 @@ export const tr: Record<MessageKey, string> = {
   sourceBarLabel: "Veri kaynağı",
   glyphSource: "D",
   sourceBarCollapse: "Veri kaynaklarını daralt",
+  datasetSearchPlaceholder: "Ada veya koda göre ara",
+  datasetSearchEmpty: "Eşleşen veri kümesi yok",
+  datasetSheetClose: "Kapat",
 };

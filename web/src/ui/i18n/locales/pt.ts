@@ -1022,4 +1022,7 @@ export const pt: Record<MessageKey, string> = {
   sourceBarLabel: "Fonte de dados",
   glyphSource: "D",
   sourceBarCollapse: "Recolher fontes de dados",
+  datasetSearchPlaceholder: "Pesquisar por nome ou código",
+  datasetSearchEmpty: "Nenhum conjunto de dados corresponde",
+  datasetSheetClose: "Fechar",
 };

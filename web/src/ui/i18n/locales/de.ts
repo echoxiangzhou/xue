@@ -1023,4 +1023,7 @@ export const de: Record<MessageKey, string> = {
   sourceBarLabel: "Datenquelle",
   glyphSource: "D",
   sourceBarCollapse: "Datenquellen einklappen",
+  datasetSearchPlaceholder: "Nach Name oder Kennung suchen",
+  datasetSearchEmpty: "Kein passender Datensatz",
+  datasetSheetClose: "Schließen",
 };

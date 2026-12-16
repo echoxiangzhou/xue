@@ -1064,11 +1064,18 @@
 
       <!-- Which run to read. The title block is the trigger; on phones this
            arrives as a bottom sheet, on desktop as a panel under the title. -->
-      <div id="model-sheet" class="model-sheet" hidden>
+      <div id="model-sheet" class="model-sheet dataset-sheet" hidden>
         <div class="model-sheet-scrim" data-sheet-dismiss></div>
         <div class="model-sheet-panel" role="dialog" aria-modal="true" data-i18n-aria="modelSwitchAria" aria-label="Dataset">
           <span class="sheet-grip" aria-hidden="true"></span>
-          <p class="sheet-heading" data-i18n="modelHeading">Datasets</p>
+          <div class="dataset-sheet-head">
+            <p class="sheet-heading" data-i18n="modelHeading">Datasets</p>
+            <button type="button" class="dataset-sheet-close" data-sheet-dismiss data-i18n-aria="datasetSheetClose" aria-label="Close">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+            </button>
+          </div>
+          <input id="dataset-search" class="dataset-search" type="search" autocomplete="off" spellcheck="false" data-i18n-placeholder="datasetSearchPlaceholder" placeholder="Search by name or code" data-i18n-aria="datasetSearchPlaceholder" aria-label="Search by name or code" />
+          <p id="dataset-search-empty" class="dataset-search-empty" data-i18n="datasetSearchEmpty" hidden>No matching dataset</p>
           <!-- A row is a link to the dataset's page (web/tooling/sitepages.ts):
                a plain click switches in place (main.ts), any other opens the
                page. Grouped by kind of data, each heading the field sheet's look:

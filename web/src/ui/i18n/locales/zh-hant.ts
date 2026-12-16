@@ -995,4 +995,7 @@ export const zhHant: Record<MessageKey, string> = {
   sourceBarLabel: "資料來源",
   glyphSource: "源",
   sourceBarCollapse: "收起資料來源",
+  datasetSearchPlaceholder: "搜尋名稱或資料代碼",
+  datasetSearchEmpty: "沒有符合的資料集",
+  datasetSheetClose: "關閉",
 };

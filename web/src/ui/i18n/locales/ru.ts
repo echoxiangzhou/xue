@@ -1022,4 +1022,7 @@ export const ru: Record<MessageKey, string> = {
   sourceBarLabel: "Источник данных",
   glyphSource: "D",
   sourceBarCollapse: "Свернуть источники данных",
+  datasetSearchPlaceholder: "Поиск по названию или коду",
+  datasetSearchEmpty: "Подходящих наборов данных нет",
+  datasetSheetClose: "Закрыть",
 };

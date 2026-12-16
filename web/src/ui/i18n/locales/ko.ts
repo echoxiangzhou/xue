@@ -1013,4 +1013,7 @@ export const ko: Record<MessageKey, string> = {
   sourceBarLabel: "데이터 소스",
   glyphSource: "출",
   sourceBarCollapse: "데이터 소스 접기",
+  datasetSearchPlaceholder: "이름 또는 코드로 검색",
+  datasetSearchEmpty: "일치하는 데이터 세트가 없습니다",
+  datasetSheetClose: "닫기",
 };

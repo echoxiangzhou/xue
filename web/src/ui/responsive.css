@@ -354,3 +354,16 @@
     display: block;
   }
 }
+
+@media (max-width: 720px) {
+  .dataset-sheet .model-sheet-panel {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    max-height: calc(100dvh - 24px - env(safe-area-inset-bottom));
+    border-radius: var(--r-xl) var(--r-xl) 0 0;
+    transform: none;
+  }
+}

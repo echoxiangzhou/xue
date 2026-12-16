@@ -301,6 +301,9 @@ export function applyStaticMessages(): void {
   for (const element of document.querySelectorAll<HTMLElement>("[data-i18n-tip]")) {
     element.dataset.tip = t(element.dataset.i18nTip as MessageKey);
   }
+  for (const element of document.querySelectorAll<HTMLElement>("[data-i18n-placeholder]")) {
+    element.setAttribute("placeholder", t(element.dataset.i18nPlaceholder as MessageKey));
+  }
   localizeLinks();
 }
 

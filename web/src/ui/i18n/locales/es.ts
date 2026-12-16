@@ -1025,4 +1025,7 @@ export const es: Record<MessageKey, string> = {
   sourceBarLabel: "Fuente de datos",
   glyphSource: "D",
   sourceBarCollapse: "Contraer las fuentes de datos",
+  datasetSearchPlaceholder: "Buscar por nombre o código",
+  datasetSearchEmpty: "Ningún conjunto de datos coincide",
+  datasetSheetClose: "Cerrar",
 };

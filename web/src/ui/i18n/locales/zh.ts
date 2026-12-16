@@ -995,4 +995,7 @@ export const zh: Record<MessageKey, string> = {
   sourceBarLabel: "数据源",
   glyphSource: "源",
   sourceBarCollapse: "收起数据源",
+  datasetSearchPlaceholder: "搜索名称或资料代码",
+  datasetSearchEmpty: "没有匹配的数据集",
+  datasetSheetClose: "关闭",
 };

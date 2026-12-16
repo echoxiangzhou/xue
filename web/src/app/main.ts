@@ -175,6 +175,7 @@ import {
   windVectorField,
 } from "./sessions";
 import { mountSettingsSheet } from "./settingssheet";
+import { createDatasetSearch } from "./datasetsearch";
 import { createSourceBar } from "./sourcebar";
 import { createStats } from "./stats";
 import { createTimelineView } from "./timelineview";
@@ -979,11 +980,17 @@ function preferredPressureVariable(): PressureBundleId {
 
 /** The model sheet: a panel under the title on desktop, a bottom sheet on
  * phones. A case is one fixed run, so it never opens there. */
+const datasetSearch = createDatasetSearch({
+  list: required<HTMLElement>("model-sheet").querySelector<HTMLElement>(".model-switch")!,
+  input: required<HTMLInputElement>("dataset-search"),
+  empty: required<HTMLElement>("dataset-search-empty"),
+});
 const modelSheetControl = createSheet({
   trigger: modelTrigger,
   sheet: modelSheet,
   canOpen: () => !page.activeCase && !page.switching,
-  initialFocus: (sheet) => sheet.querySelector<HTMLAnchorElement>('a[aria-current="true"]'),
+  initialFocus: (sheet) => sheet.querySelector<HTMLInputElement>("#dataset-search"),
+  onClose: () => datasetSearch.reset(),
 });
 
 // The source line under the title is the title's: it opens the same sheet.

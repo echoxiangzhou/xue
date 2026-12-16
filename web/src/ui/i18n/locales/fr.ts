@@ -1027,4 +1027,7 @@ export const fr: Record<MessageKey, string> = {
   sourceBarLabel: "Source de données",
   glyphSource: "D",
   sourceBarCollapse: "Replier les sources de données",
+  datasetSearchPlaceholder: "Rechercher par nom ou code",
+  datasetSearchEmpty: "Aucun jeu de données correspondant",
+  datasetSheetClose: "Fermer",
 };

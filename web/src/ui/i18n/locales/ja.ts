@@ -1010,4 +1010,7 @@ export const ja: Record<MessageKey, string> = {
   sourceBarLabel: "データソース",
   glyphSource: "源",
   sourceBarCollapse: "データソースを閉じる",
+  datasetSearchPlaceholder: "名前またはコードで検索",
+  datasetSearchEmpty: "該当するデータセットがありません",
+  datasetSheetClose: "閉じる",
 };
