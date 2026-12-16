@@ -12,8 +12,8 @@ import type {
 import { AJAXError, addProtocol } from "maplibre-gl";
 import { type GroundId, variableSpec } from "../data/variables";
 import { pmtilesSourceUrl, registerPmtilesProtocol } from "../products/alerts/pmtiles";
-import { dataBaseUrl } from "../site/site";
 import { isGlobeProjection } from "../render/projection";
+import { dataBaseUrl } from "../site/site";
 import { basemapLang } from "../ui/i18n/i18n";
 import { isDark, onPaper } from "../ui/theme";
 import { lightInk, lightTone } from "../ui/tokens";

@@ -49,11 +49,7 @@ const DEFAULT_VISION_PROMPT =
   "请结合当前地图画面与数据，分析图中呈现的主要气象/海洋形势、关键锋区/涡旋/极值特征及关注建议。";
 
 function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 /** Minimal safe markdown formatter (bold, inline code, headings, tables, bullet lists, line breaks). */
@@ -69,18 +65,29 @@ function renderMarkdown(raw: string): string {
     const trimmed = line.trim();
 
     // Markdown pipe table
-    if (trimmed.startsWith("|") && trimmed.endsWith("|") && i + 1 < lines.length && /^\|[\s:|-]+\|$/.test(lines[i + 1]!.trim())) {
+    if (
+      trimmed.startsWith("|") &&
+      trimmed.endsWith("|") &&
+      i + 1 < lines.length &&
+      /^\|[\s:|-]+\|$/.test(lines[i + 1]!.trim())
+    ) {
       if (inList) {
         out.push("</ul>");
         inList = false;
       }
-      const headers = trimmed.slice(1, -1).split("|").map((c) => c.trim());
+      const headers = trimmed
+        .slice(1, -1)
+        .split("|")
+        .map((c) => c.trim());
       out.push('<div class="agent-table-wrap"><table class="agent-table"><thead><tr>');
       for (const h of headers) out.push(`<th>${inlineFormat(h)}</th>`);
       out.push("</tr></thead><tbody>");
       i += 2;
       while (i < lines.length && lines[i]!.trim().startsWith("|") && lines[i]!.trim().endsWith("|")) {
-        const cells = lines[i]!.trim().slice(1, -1).split("|").map((c) => c.trim());
+        const cells = lines[i]!.trim()
+          .slice(1, -1)
+          .split("|")
+          .map((c) => c.trim());
         out.push("<tr>");
         for (const c of cells) out.push(`<td>${inlineFormat(c)}</td>`);
         out.push("</tr>");
@@ -119,9 +126,7 @@ function renderMarkdown(raw: string): string {
 }
 
 function inlineFormat(s: string): string {
-  return s
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  return s.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
 }
 
 export function mountAgentDrawer(toggleButton: HTMLButtonElement | null, bridge: AgentBridge): void {
@@ -230,7 +235,12 @@ export function mountAgentDrawer(toggleButton: HTMLButtonElement | null, bridge:
     return { root, meta, body };
   }
 
-  function addPill(container: HTMLElement, text: string, kind: "tool" | "action" | "error", onClick?: () => void): void {
+  function addPill(
+    container: HTMLElement,
+    text: string,
+    kind: "tool" | "action" | "error",
+    onClick?: () => void,
+  ): void {
     const el = document.createElement(onClick ? "button" : "span");
     el.className = `agent-pill agent-pill-${kind}`;
     el.textContent = text;

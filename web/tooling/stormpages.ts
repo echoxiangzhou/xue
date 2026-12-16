@@ -570,7 +570,12 @@ function jsonLd(value: unknown): string {
 }
 
 /** Who makes the pages and the data, as the home page's graph names them. */
-const CREATOR = { "@type": "Organization", "@id": `${SITE_ORIGIN}/#publisher`, name: SITE_NAME, url: `${SITE_ORIGIN}/` };
+const CREATOR = {
+  "@type": "Organization",
+  "@id": `${SITE_ORIGIN}/#publisher`,
+  name: SITE_NAME,
+  url: `${SITE_ORIGIN}/`,
+};
 const DATA_LICENSE = `${SITE_ORIGIN}/`;
 
 /** The track's extent as a schema.org `GeoShape` box ("south west north

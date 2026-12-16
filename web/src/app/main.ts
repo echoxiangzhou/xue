@@ -15,7 +15,6 @@ import {
 // module, so a plain `?url` copy would fail on its first import).
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import type { LambertDomain } from "../data/domain";
-import { mountAgentDrawer } from "../features/agent/agentdrawer";
 import { clipDomain, geoGrid, gridMapFor, type RegularGrid } from "../data/gridmap";
 import { identityForBundleId, registeredBundleId } from "../data/identity";
 import { bundleLevel, FAMILIES, familyMembers, familyVariants, type IsobaricFamily } from "../data/levels";
@@ -51,6 +50,7 @@ import { type Sampling, variableSpec } from "../data/variables";
 import { fetchPoster, isPosterSupported } from "../decode/poster";
 import { steppedPrecipitationPalette } from "../derive/composite";
 import { createDerived, type DerivedId, storedSetupLayers } from "../derive/derived";
+import { mountAgentDrawer } from "../features/agent/agentdrawer";
 import { createCaseView } from "../features/case/caseview";
 import { boundsCentre, fetchCaseManifest, fetchCatalog, type ShowcaseCase } from "../features/case/showcase-catalog";
 import { createCrossSectionShell } from "../features/crosssection/shell";
@@ -137,12 +137,14 @@ import {
   volumeBudget,
   zarrPayloadBudgetBytes,
 } from "./budget";
+import { createDatasetSearch } from "./datasetsearch";
 import {
   createDecodeQueue,
   DECODE_GRAPH_BUCKET_MS,
   DECODE_GRAPH_WINDOW_MS,
   type DecodedFrameMessage,
 } from "./decodequeue";
+import { createDepthSlider } from "./depthslider";
 import { type EmbedHub, type EmbedOpenCase, type EmbedSource, installEmbedApi } from "./embed";
 import { createFieldSheet } from "./fieldsheet";
 import { createFrameAxis, dayOfYear, formatUtcDay } from "./frameaxis";
@@ -177,8 +179,6 @@ import {
   windVectorField,
 } from "./sessions";
 import { mountSettingsSheet } from "./settingssheet";
-import { createDatasetSearch } from "./datasetsearch";
-import { createDepthSlider } from "./depthslider";
 import { createSourceBar } from "./sourcebar";
 import { createStats } from "./stats";
 import { createTimelineView } from "./timelineview";

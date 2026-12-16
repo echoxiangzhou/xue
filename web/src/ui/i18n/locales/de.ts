@@ -209,8 +209,7 @@ export const de: Record<MessageKey, string> = {
   creditsArpege: "Vorhersagedaten: Météo-France ARPEGE 0,25°, Licence Ouverte 2.0",
   creditsGsm: "Vorhersagedaten: Japan Meteorological Agency GSM 1,25°, über GISC Tokyo (WMO)",
   creditsCmaGeps: "Ensemblevorhersage: CMA GRAPES GEPS 0,25°, Median und Mittel, über WMO WIS2",
-  creditsCnmaps:
-    "Warngebietsgrenzen in China: Amap-Umrisse über cnmaps-data (MIT) von GCJ-02 nach WGS84 umgerechnet",
+  creditsCnmaps: "Warngebietsgrenzen in China: Amap-Umrisse über cnmaps-data (MIT) von GCJ-02 nach WGS84 umgerechnet",
   creditsSwic:
     "Wetterwarnungen in China: CAP-Warnungen der CMA-Wetterämter über das WMO Severe Weather Information Centre, ohne die meisten Provinzwetterämter und einige Provinzen",
   creditsHkoWarnings: "Wetterwarnungen in Hongkong: Hong Kong Observatory über DATA.GOV.HK",

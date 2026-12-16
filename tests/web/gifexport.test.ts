@@ -28,7 +28,9 @@ describe("gifFrameWindow", () => {
 
 describe("gifFileName", () => {
   it("names the field and the first frame's valid time", () => {
-    expect(gifFileName("GFS / PRATE SFC", Date.UTC(2026, 9, 5, 12, 0))).toBe("weather-gfs-prate-sfc-20261005t1200z.gif");
+    expect(gifFileName("GFS / PRATE SFC", Date.UTC(2026, 9, 5, 12, 0))).toBe(
+      "weather-gfs-prate-sfc-20261005t1200z.gif",
+    );
   });
 
   it("falls back when the code line is empty", () => {
