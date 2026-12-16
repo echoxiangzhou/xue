@@ -4227,16 +4227,18 @@ mountAgentDrawer(document.getElementById("agent-toggle") as HTMLButtonElement | 
     };
   },
   applyAction(action) {
-    if (action.model && FORECAST_MODEL_IDS.includes(action.model as ForecastModelId)) {
-      if (action.model !== page.selectedModelId) {
-        switchModel(action.model as ForecastModelId);
+    const modelChanging =
+      Boolean(action.model) &&
+      FORECAST_MODEL_IDS.includes(action.model as ForecastModelId) &&
+      action.model !== page.selectedModelId;
+    if (modelChanging) {
+      // Pre-select the requested variable before initialize() runs so the new model opens straight on it.
+      if (action.variable) {
+        page.selectedVariableId = action.variable as ForecastBundleId;
       }
-    }
-    if (action.variable) {
-      const targetVar = action.variable as ForecastBundleId;
-      // If switching models concurrently, wait briefly for manifest before activating variable
-      const delay = action.model && action.model !== page.selectedModelId ? 700 : 0;
-      window.setTimeout(() => void activateVariable(targetVar), delay);
+      switchModel(action.model as ForecastModelId);
+    } else if (action.variable) {
+      void activateVariable(action.variable as ForecastBundleId);
     }
     if (typeof action.frame_index === "number" && Number.isFinite(action.frame_index)) {
       stopPlayback();
