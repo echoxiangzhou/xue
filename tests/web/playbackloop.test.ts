@@ -37,7 +37,7 @@ function tick(timestamp: number): void {
 /** A loop over a ten-frame axis whose frames each hold `holds[index]`
  * milliseconds (100 where unnamed). `trySelectFrame` answers from `lands`:
  * a frame not in it is still decoding. */
-function harness({ holds = {} as Record<number, number>, count = 10 } = {}) {
+function harness({ holds = {} as Record<number, number>, count = 10, stepSeconds = 3600 } = {}) {
   const page = {
     activeFrameIndex: 0 as number | null,
     activeVariable: {} as PlaybackLoopDeps["page"]["activeVariable"],
@@ -73,6 +73,7 @@ function harness({ holds = {} as Record<number, number>, count = 10 } = {}) {
     loopExporting: () => exporting,
     frameCount: () => count,
     frameHoldMs: (index: number) => holds[index] ?? 100,
+    frameStepSeconds: () => stepSeconds,
     imageryMode: () => false,
     page,
     playButton: document.createElement("button"),
@@ -162,6 +163,28 @@ describe("a stuck frame", () => {
     tick(140);
     expect(h.asked).toEqual([1, 1]);
     expect(h.blends.length).toBe(before);
+  });
+});
+
+describe("a daily axis", () => {
+  it("steps from frame to frame without cross-fading", () => {
+    const h = harness({ stepSeconds: 86_400 });
+    h.lands.add(1);
+    h.loop.startPlayback();
+    tick(40);
+    tick(80);
+    expect(h.blends).toEqual([]);
+    tick(100);
+    expect(h.page.activeFrameIndex).toBe(1);
+    tick(140);
+    expect(h.blends).toEqual([]);
+  });
+
+  it("still cross-fades an hourly axis", () => {
+    const h = harness({ stepSeconds: 3600 });
+    h.loop.startPlayback();
+    tick(40);
+    expect(h.blends.length).toBeGreaterThan(0);
   });
 });
 

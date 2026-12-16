@@ -92,6 +92,13 @@ export function createFrameAxis(deps: FrameAxisDeps) {
     return deps.frameIntervalMs * (frameScalesCache[index] ?? 1);
   }
 
+  function frameStepSeconds(index: number): number {
+    const offsets = frameAxis();
+    const here = offsets[index];
+    const next = offsets[index + 1];
+    return here === undefined || next === undefined ? 0 : (next - here) * frameUnitSeconds;
+  }
+
   /** The loop's length in frame intervals — 209 GFS frames cost 384 of them. */
   function loopUnits(): number {
     frameAxis();
@@ -201,6 +208,7 @@ export function createFrameAxis(deps: FrameAxisDeps) {
     isStaticAxis,
     frameAxis,
     frameHoldMs,
+    frameStepSeconds,
     loopUnits,
     showingObservations,
     showingDailyRecord,

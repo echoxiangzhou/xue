@@ -14,6 +14,7 @@ export interface PlaybackLoopDeps {
   readonly loopExporting: () => boolean;
   readonly frameCount: () => number;
   readonly frameHoldMs: (index: number) => number;
+  readonly frameStepSeconds: (index: number) => number;
   readonly hideError: () => void;
   readonly imageryMode: () => boolean;
   readonly page: Readonly<Pick<PageState, "activeFrameIndex" | "activeVariable" | "ready">> &
@@ -35,6 +36,8 @@ export const PLAYBACK_FPS_KEY = "xue-playback-fps";
  * own rate that is 120 repaints a second on a ProMotion screen for a
  * sweep the eye reads as smooth at thirty. */
 export const BLEND_INTERVAL_MS = 1000 / 30;
+
+const STEPPED_FRAME_SECONDS = 86_400;
 
 export function createPlaybackLoop(deps: PlaybackLoopDeps) {
   /** Wall-clock time one shortest-step frame holds. */
@@ -149,6 +152,7 @@ export function createPlaybackLoop(deps: PlaybackLoopDeps) {
     if (deps.page.activeFrameIndex === null) return;
     const next = deps.page.activeFrameIndex + 1;
     if (next >= deps.frameCount()) return;
+    if (deps.frameStepSeconds(deps.page.activeFrameIndex) >= STEPPED_FRAME_SECONDS) return;
     deps.blendFrames(deps.page.activeFrameIndex, next, 1 - (nextFrameAt - timestamp) / currentHoldMs);
   }
 
